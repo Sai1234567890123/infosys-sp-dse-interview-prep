@@ -36,7 +36,7 @@ setup)
     echo "==> Creating a Gemini API key straight into Secret Manager (same one the voice coach uses)"
     gcloud services api-keys describe voice-coach >/dev/null 2>&1 || \
       gcloud services api-keys create --key-id=voice-coach --display-name="voice-coach" \
-        --api-target=service=generativelanguage.googleapis.com >/dev/null
+        --api-target=service=generativelanguage.googleapis.com >/dev/null 2>&1
     gcloud services api-keys get-key-string voice-coach --format='value(keyString)' | \
       gcloud secrets create voice-coach-gemini-key --data-file=- --replication-policy=automatic
   fi
