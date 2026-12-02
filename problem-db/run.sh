@@ -19,7 +19,9 @@ TASKS="${TASKS:-40}"
 THREADS="${THREADS:-4}"
 TIERS="${TIERS:-A,B,C}"
 SRC="${SRC:-cf,lc}"
-MODEL="${MODEL:-gemini-4-hydrogen}"   # cheapest; retry failures with MODEL=gemini-4-neon RETRY_FAILED=1
+MODEL="${MODEL:-gemini-4-hydrogen}"   # cheapest; retry failures with MODEL=gemini-4-argon RETRY_FAILED=1
+USE_VERTEX="${USE_VERTEX:-1}"
+VERTEX_LOCATION="${GOOGLE_CLOUD_LOCATION:-global}"
 gcloud config set project "$PROJECT" >/dev/null
 SA="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
 
@@ -31,17 +33,23 @@ case "$CMD" in
 setup)
   gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
     secretmanager.googleapis.com generativelanguage.googleapis.com apikeys.googleapis.com \
-    storage.googleapis.com bigquery.googleapis.com
-  if ! gcloud secrets describe voice-coach-gemini-key >/dev/null 2>&1; then
-    echo "==> Creating a Gemini API key straight into Secret Manager (same one the voice coach uses)"
-    gcloud services api-keys describe voice-coach >/dev/null 2>&1 || \
-      gcloud services api-keys create --key-id=voice-coach --display-name="voice-coach" \
-        --api-target=service=generativelanguage.googleapis.com >/dev/null 2>&1
-    gcloud services api-keys get-key-string voice-coach --format='value(keyString)' | \
-      gcloud secrets create voice-coach-gemini-key --data-file=- --replication-policy=automatic
+    aiplatform.googleapis.com storage.googleapis.com bigquery.googleapis.com
+  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+    --role=roles/aiplatform.user --condition=None >/dev/null 2>&1 || true
+  SECRET_FLAGS=()
+  if [ "$USE_VERTEX" != "1" ]; then
+    if ! gcloud secrets describe voice-coach-gemini-key >/dev/null 2>&1; then
+      echo "==> Creating a Gemini API key straight into Secret Manager (same one the voice coach uses)"
+      gcloud services api-keys describe voice-coach >/dev/null 2>&1 || \
+        gcloud services api-keys create --key-id=voice-coach --display-name="voice-coach" \
+          --api-target=service=generativelanguage.googleapis.com >/dev/null 2>&1
+      gcloud services api-keys get-key-string voice-coach --format='value(keyString)' | \
+        gcloud secrets create voice-coach-gemini-key --data-file=- --replication-policy=automatic
+    fi
+    gcloud secrets add-iam-policy-binding voice-coach-gemini-key --member="serviceAccount:$SA" \
+      --role=roles/secretmanager.secretAccessor >/dev/null
+    SECRET_FLAGS=(--set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest)
   fi
-  gcloud secrets add-iam-policy-binding voice-coach-gemini-key --member="serviceAccount:$SA" \
-    --role=roles/secretmanager.secretAccessor >/dev/null
   gcloud storage buckets describe "$BUCKET" >/dev/null 2>&1 || \
     gcloud storage buckets create "$BUCKET" --location "$REGION" --uniform-bucket-level-access
   gcloud storage buckets add-iam-policy-binding "$BUCKET" --member="serviceAccount:$SA" \
@@ -53,8 +61,8 @@ setup)
   gcloud builds submit --tag "$IMAGE" .
   gcloud run jobs deploy "$JOB" --image "$IMAGE" --region "$REGION" --service-account "$SA" \
     --cpu 2 --memory 4Gi --task-timeout 24h --max-retries 1 --tasks 1 --parallelism 0 \
-    --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest \
-    --set-env-vars "^@^OUT=$OUT@MODEL=$MODEL@THREADS=$THREADS"
+    ${SECRET_FLAGS[@]+"${SECRET_FLAGS[@]}"} \
+    --set-env-vars "^@^OUT=$OUT@MODEL=$MODEL@THREADS=$THREADS@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_PROJECT=$PROJECT@GOOGLE_CLOUD_LOCATION=$VERTEX_LOCATION"
   echo "==> Building the problem list (Codeforces API + LeetCode) and importing the guide's existing problems"
   execute 1 "^@^SRC=$SRC" collect
   execute 1 "^@^SRC=$SRC" import-existing
@@ -67,13 +75,13 @@ for k in sorted(c): print('  %-3s %-14s %6d' % (k[0], k[1], c[k]))
 print('  total', sum(c.values()))"
   echo "Setup done. Next: bash run.sh $PROJECT pilot";;
 pilot)
-  execute 2 "^@^LIMIT=40@MAX_USD=${3:-10}@TIERS=A@SRC=$SRC@MODEL=$MODEL@RETRY_FAILED=${RETRY_FAILED:-0}" solve
+  execute 2 "^@^LIMIT=40@MAX_USD=${3:-10}@TIERS=A@SRC=$SRC@MODEL=$MODEL@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_PROJECT=$PROJECT@GOOGLE_CLOUD_LOCATION=$VERTEX_LOCATION@RETRY_FAILED=${RETRY_FAILED:-0}" solve
   bash "$0" "$PROJECT" status;;
 run)
   MAX="${3:?Give a budget in USD, e.g. bash run.sh $PROJECT run 300}"
   echo "==> Running $TASKS tasks x $THREADS threads, tiers $TIERS, stopping at \$$MAX"
   gcloud run jobs execute "$JOB" --region "$REGION" --tasks "$TASKS" \
-    --update-env-vars "^@^MAX_USD=$MAX@TIERS=$TIERS@SRC=$SRC@MODEL=$MODEL@THREADS=$THREADS@RETRY_FAILED=${RETRY_FAILED:-0}" --args solve --async
+    --update-env-vars "^@^MAX_USD=$MAX@TIERS=$TIERS@SRC=$SRC@MODEL=$MODEL@THREADS=$THREADS@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_PROJECT=$PROJECT@GOOGLE_CLOUD_LOCATION=$VERTEX_LOCATION@RETRY_FAILED=${RETRY_FAILED:-0}" --args solve --async
   echo "Started. Check progress any time with: bash run.sh $PROJECT status";;
 status)
   gcloud storage ls "$OUT/runs/" >/dev/null 2>&1 || { echo "No runs yet."; exit 0; }
