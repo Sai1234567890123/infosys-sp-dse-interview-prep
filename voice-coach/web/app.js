@@ -193,7 +193,7 @@
   }
 
   const TABS = [['statement', 'Problem'], ['key_idea', 'Key idea'], ['steps', 'Steps'], ['dry_run', 'Dry run'],
-    ['cpp', 'C++'], ['complexity', 'Complexity'], ['notes', 'Notes'], ['related', 'Related']];
+    ['cpp', 'C++'], ['complexity', 'Complexity'], ['tests', 'Tests'], ['notes', 'Notes'], ['related', 'Related']];
   function showCard(c, focus) {
     const old = document.querySelector(`.card[data-id="${CSS.escape(c.id)}"]`);
     if (old) old.remove();
@@ -204,7 +204,7 @@
     el.querySelector('.cmeta').textContent = [c.source, c.rating && 'rating ' + c.rating, c.difficulty, (c.patterns || []).join(', ')].filter(Boolean).join(' · ');
     const tabs = el.querySelector('.tabs'), body = el.querySelector('.tabbody');
     const stmt = [c.brief, c.statement, c.sample && 'Sample / constraints: ' + c.sample].filter(Boolean).join('\n\n');
-    const content = { ...c, statement: stmt };
+    const content = { ...c, statement: stmt, tests: (c.tests || []).map((t, i) => `Test ${i + 1}\nInput:\n${t.input}\nExpected:\n${t.output}`).join('\n\n') };
     const avail = TABS.filter(([k]) => content[k]);
     function show(k) {
       tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k));

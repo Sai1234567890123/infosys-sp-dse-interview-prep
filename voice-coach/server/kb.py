@@ -107,7 +107,7 @@ class KB:
     def summary(self, d, with_code=False):
         """Short form for the model: enough to coach, without flooding the context."""
         keep = ['id', 'title', 'url', 'rating', 'difficulty', 'patterns', 'brief', 'statement', 'sample',
-                'key_idea', 'steps', 'complexity', 'dry_run', 'notes', 'related']
+                'key_idea', 'steps', 'complexity', 'dry_run', 'notes', 'related', 'tests']
         out = {k: d[k] for k in keep if d.get(k)}
         out['source'] = self.labels.get(d['src'], d['src'])
         for k in ('statement', 'steps', 'dry_run', 'notes', 'related'):
@@ -122,4 +122,4 @@ class KB:
         """What the web page shows on screen."""
         return {k: d.get(k) for k in ('id', 'src', 'title', 'url', 'rating', 'difficulty', 'patterns', 'brief',
                                       'statement', 'sample', 'key_idea', 'steps', 'complexity', 'dry_run',
-                                      'cpp', 'notes', 'related') if d.get(k)} | {'source': self.labels.get(d['src'], d['src'])}
+                                      'cpp', 'notes', 'related', 'tests') if d.get(k)} | {'source': self.labels.get(d['src'], d['src'])}

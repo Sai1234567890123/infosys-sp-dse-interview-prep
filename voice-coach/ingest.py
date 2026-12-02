@@ -31,6 +31,7 @@ SRC_LABEL = {
     'lc': 'LeetCode',
     'worked': 'Worked 2026 solution',
     'extra': 'Extra question',
+    'cf': 'Codeforces',
 }
 
 
@@ -60,6 +61,8 @@ def doc(**kw):
     if d['cpp'].strip().lower() in ('see solve.cpp', 'none', 'n/a'):
         d['cpp'] = ''
     d['rating'] = kw.get('rating') or None
+    if kw.get('tests'):  # list of {"input": ..., "output": ...}; keep the first few small ones
+        d['tests'] = [t for t in kw['tests'] if len(json.dumps(t)) < 2000][:5]
     return {k: v for k, v in d.items() if v not in (None, '', [])}
 
 
