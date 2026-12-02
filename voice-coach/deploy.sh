@@ -49,11 +49,16 @@ elif ! secret_exists voice-coach-gemini-key; then
   new_key
 fi
 
-if ! secret_exists voice-coach-passcode; then
+if [ "${RESET_PASSCODE:-0}" = "1" ] || ! secret_exists voice-coach-passcode; then
   echo "==> Choose a passcode for the web page (you type it on the page; nobody else can use your credits)"
   read -r -s -p "Passcode: " PASS; echo
   [ ${#PASS} -ge 6 ] || { echo "Use at least 6 characters."; exit 1; }
-  printf '%s' "$PASS" | gcloud secrets create voice-coach-passcode --data-file=- --replication-policy=automatic
+  if secret_exists voice-coach-passcode; then
+    printf '%s' "$PASS" | gcloud secrets versions add voice-coach-passcode --data-file=- >/dev/null
+  else
+    printf '%s' "$PASS" | gcloud secrets create voice-coach-passcode --data-file=- --replication-policy=automatic >/dev/null
+  fi
+  echo "    passcode saved"
 fi
 
 SA="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
@@ -78,7 +83,7 @@ echo "==> Building and deploying (3 to 5 minutes)"
 gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \
   --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest \
-  --set-env-vars GOOGLE_CLOUD_PROJECT="$PROJECT",LIVE_MODELS="${LIVE_MODELS:-gemini-3.8-live,gemini-3.8-live-extended-thinking}",NEON_MODEL="${NEON_MODEL:-gemini-4-neon}"
+  --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@LIVE_MODELS=${LIVE_MODELS:-gemini-3.8-live,gemini-3.8-live-extended-thinking}@NEON_MODEL=${NEON_MODEL:-gemini-4-neon}"
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 echo
