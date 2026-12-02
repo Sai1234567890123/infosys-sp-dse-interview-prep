@@ -42,6 +42,16 @@ done
 gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
   --role=roles/aiplatform.user --condition=None >/dev/null || true
 
+# Add the 20,000-problem database export if the problem-db job has produced one
+EXPORT="gs://${PROJECT}-problem-db/v1/export/voice_kb_extra"
+if gcloud storage ls "$EXPORT/" >/dev/null 2>&1; then
+  echo "==> Adding the problem database export from $EXPORT"
+  TMP=$(mktemp -d)
+  gcloud storage cp "$EXPORT/*" "$TMP/" >/dev/null
+  cp data/kb.json.gz "$TMP/kb_base.json.gz"
+  python3 ingest.py --base "$TMP/kb_base.json.gz" --extra-dir "$TMP" --out data/kb.json.gz
+fi
+
 echo "==> Building and deploying (3 to 5 minutes)"
 gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \

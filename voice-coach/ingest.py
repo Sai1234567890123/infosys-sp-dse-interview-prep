@@ -203,19 +203,33 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--src', default='/mnt/project-files/infosys-prep')
     ap.add_argument('--out', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'kb.json.gz'))
+    ap.add_argument('--base', help='start from an existing kb.json.gz instead of --src '
+                                   '(for Cloud Shell, where the source folder is not available)')
+    ap.add_argument('--extra-dir', action='append', default=[],
+                    help='more folders of *.jsonl / *.md to add (e.g. the problem-db export)')
     a = ap.parse_args()
     src = a.src
-    docs = from_site(load_site(os.path.join(src, 'website', 'index.html')))
-    y_docs, play = from_2026(os.path.join(src, '2026_questions', 'web_2026_data.json'))
-    docs += y_docs
-    docs += from_lc(os.path.join(src, 'leetcode', 'web_lc_data.json'))
-    pb = os.path.join(src, '2026_questions', 'pattern_shortcuts_and_study_plan.md')
-    if os.path.exists(pb):
-        play += split_md(open(pb, encoding='utf-8').read(), 'playbook')
-    play += exam_playbook(os.path.join(src, 'playbook'))
-    for f in sorted(glob.glob(os.path.join(src, 'voice_kb_extra', '*.md'))):
-        play += split_md(open(f, encoding='utf-8').read(), os.path.basename(f)[:-3])
-    for f in sorted(glob.glob(os.path.join(src, 'voice_kb_extra', '*.jsonl'))):
+    extra_dirs = [os.path.join(src, 'voice_kb_extra')] + a.extra_dir
+    if a.base:
+        with gzip.open(a.base, 'rt', encoding='utf-8') as f:
+            base = json.load(f)
+        docs, play = base['docs'], base.get('playbook', [])
+        extra_dirs = a.extra_dir
+    else:
+        docs = from_site(load_site(os.path.join(src, 'website', 'index.html')))
+        y_docs, play = from_2026(os.path.join(src, '2026_questions', 'web_2026_data.json'))
+        docs += y_docs
+        docs += from_lc(os.path.join(src, 'leetcode', 'web_lc_data.json'))
+        pb = os.path.join(src, '2026_questions', 'pattern_shortcuts_and_study_plan.md')
+        if os.path.exists(pb):
+            play += split_md(open(pb, encoding='utf-8').read(), 'playbook')
+        play += exam_playbook(os.path.join(src, 'playbook'))
+    md_files = sorted(f for d in extra_dirs for f in glob.glob(os.path.join(d, '*.md')))
+    jl_files = sorted(f for d in extra_dirs for f in glob.glob(os.path.join(d, '*.jsonl')))
+    seen_play = {p['id'] for p in play}
+    for f in md_files:
+        play += [p for p in split_md(open(f, encoding='utf-8').read(), os.path.basename(f)[:-3]) if p['id'] not in seen_play]
+    for f in jl_files:
         for line in open(f, encoding='utf-8'):
             if line.strip():
                 q = json.loads(line)
