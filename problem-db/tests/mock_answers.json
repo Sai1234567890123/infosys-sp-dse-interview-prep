@@ -1,0 +1,69 @@
+{
+ "CF 4A": [
+  {
+   "brief": "Can a melon of weight w be split into two even, positive parts?",
+   "statement": "Given an integer w (1 <= w <= 100), print YES if w can be written as the sum of two positive even integers, otherwise NO.",
+   "rating": 800,
+   "patterns": [
+    "Implementation/simulation"
+   ],
+   "topics": [
+    "Math/Number Theory"
+   ],
+   "key_idea": "Both parts even means w is even; both positive means w >= 4.",
+   "steps": "1. Read w.\n2. Print YES if w is even and w > 2.\n3. Otherwise print NO.",
+   "complexity": "O(1) time, O(1) space",
+   "dry_run": "w=8 -> even and > 2 -> YES",
+   "notes": "w=2 is the trap: 2 = 1+1 uses odd parts.",
+   "brute_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){int w;cin>>w;bool ok=false;for(int a=2;a<w;a+=2)if((w-a)%2==0&&w-a>0)ok=true;cout<<(ok?\"YES\":\"NO\")<<\"\\n\";}",
+   "gen_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(int c,char**v){mt19937 r(atoi(v[1]));cout<<1+r()%100<<\"\\n\";}",
+   "checker_cpp": "",
+   "solution_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){int w;cin>>w;cout<<(w%2==0?\"YES\":\"NO\")<<\"\\n\";}"
+  },
+  {
+   "what_was_wrong": "w=2 must be NO",
+   "solution_cpp": "#include <bits/stdc++.h>\nusing namespace std;\n// Split w into two even positive parts: possible iff w is even and w > 2.\nint main(){int w;cin>>w;cout<<(w%2==0&&w>2?\"YES\":\"NO\")<<\"\\n\";}",
+   "brute_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){int w;cin>>w;bool ok=false;for(int a=2;a<w;a+=2)if((w-a)%2==0&&w-a>0)ok=true;cout<<(ok?\"YES\":\"NO\")<<\"\\n\";}",
+   "gen_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(int c,char**v){mt19937 r(atoi(v[1]));cout<<1+r()%100<<\"\\n\";}",
+   "checker_cpp": ""
+  }
+ ],
+ "LC 2274": [
+  {
+   "brief": "Longest run of rented floors with no special floor.",
+   "statement": "paraphrase",
+   "rating": 1333,
+   "patterns": [
+    "Greedy-sorting"
+   ],
+   "topics": [
+    "Arrays",
+    "Sorting"
+   ],
+   "key_idea": "Both parts even means w is even; both positive means w >= 4.",
+   "steps": "1. Read w.\n2. Print YES if w is even and w > 2.\n3. Otherwise print NO.",
+   "complexity": "O(1) time, O(1) space",
+   "dry_run": "w=8 -> even and > 2 -> YES",
+   "notes": "w=2 is the trap: 2 = 1+1 uses odd parts.",
+   "brute_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(){int b,t,n;cin>>b>>t>>n;set<int>s;for(int i=0;i<n;i++){int x;cin>>x;s.insert(x);}int best=0,run=0;for(int f=b;f<=t;f++){if(s.count(f))run=0;else best=max(best,++run);}cout<<best<<\"\\n\";}",
+   "gen_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nint main(int c,char**v){mt19937 r(atoi(v[1]));int b=1+r()%10,t=b+r()%10;vector<int>f;for(int x=b;x<=t;x++)f.push_back(x);shuffle(f.begin(),f.end(),r);int n=1+r()%f.size();cout<<b<<\" \"<<t<<\" \"<<n<<\"\\n\";for(int i=0;i<n;i++)cout<<f[i]<<\" \";cout<<\"\\n\";}",
+   "checker_cpp": "",
+   "solution_cpp": "#include <bits/stdc++.h>\nusing namespace std;\nclass Solution {\npublic:\n    int maxConsecutive(int bottom, int top, vector<int>& special) {\n        sort(special.begin(), special.end());\n        // gaps before the first, between neighbours, and after the last special floor\n        int best = max(special[0] - bottom, top - special.back());\n        for (size_t i = 1; i < special.size(); i++) best = max(best, special[i] - special[i-1] - 1);\n        return best;\n    }\n};\n// ---- driver ----\nint main(){int b,t,n;cin>>b>>t>>n;vector<int>s(n);for(auto&x:s)cin>>x;cout<<Solution().maxConsecutive(b,t,s)<<\"\\n\";}",
+   "samples": [
+    {
+     "input": "2 9 2\n4 6\n",
+     "output": "3\n"
+    },
+    {
+     "input": "6 8 3\n7 6 8\n",
+     "output": "0\n"
+    }
+   ]
+  }
+ ],
+ "default": [
+  {
+   "solution_cpp": "int main(){"
+  }
+ ]
+}
