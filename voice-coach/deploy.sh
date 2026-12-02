@@ -9,7 +9,13 @@ PROJECT="${1:-$(gcloud config get-value project 2>/dev/null)}"
 REGION="${REGION:-asia-south1}"          # Mumbai; change with REGION=... bash deploy.sh
 SERVICE="${SERVICE:-voice-coach}"
 [ -n "$PROJECT" ] || { echo "Usage: bash deploy.sh YOUR_PROJECT_ID"; exit 1; }
-gcloud config set project "$PROJECT" >/dev/null
+if [ "$PROJECT" = "YOUR_PROJECT_ID" ] || ! gcloud projects describe "$PROJECT" >/dev/null 2>&1; then
+  echo "Project '$PROJECT' not found. Your projects (use the PROJECT_ID column):"
+  gcloud projects list --format="table(projectId,name)"
+  echo "Then run: bash deploy.sh PROJECT_ID"
+  exit 1
+fi
+gcloud config set project "$PROJECT" --quiet >/dev/null
 echo "==> Project $PROJECT, region $REGION"
 
 echo "==> Turning on the APIs (first time takes a minute)"
