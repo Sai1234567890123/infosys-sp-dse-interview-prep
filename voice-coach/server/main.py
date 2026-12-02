@@ -1,0 +1,357 @@
+"""Infosys SP/DSE voice coach: a FastAPI server between the browser and the Gemini Live API.
+
+The browser streams microphone audio (16 kHz PCM) over a WebSocket. The server forwards it
+to Gemini Live, answers the model's tool calls from our question database (kb.py), and sends
+back the model's voice (24 kHz PCM), transcripts and the problem cards to show on screen.
+
+Settings (environment variables):
+  GOOGLE_CLOUD_PROJECT   GCP project for Vertex AI (Cloud Run sets credentials itself)
+  GOOGLE_CLOUD_LOCATION  Vertex AI region for the Live model (default us-central1)
+  LIVE_MODELS            comma list of allowed voice models, first is the default
+                         (default gemini-3.8-live,gemini-3.8-live-extended-thinking)
+  NEON_MODEL             text model for deep coding answers (default gemini-4-neon)
+  NEON_THINKING          thinking level for Neon: low, medium, high (default high)
+  GEMINI_API_KEY         use the Gemini Developer API (default route; Cloud Run reads it from Secret Manager)
+  USE_VERTEX=1           use Vertex AI with the service account instead of an API key
+  APP_PASSCODE           required passcode so strangers can't spend your credits
+  VOICE_NAME             prebuilt voice name (default Puck)
+  MOCK_LIVE=1            fake model for local testing without any Google account
+"""
+import asyncio, json, logging, os, hmac, time
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Header, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from kb import KB
+from prompts import system_prompt, TOOLS
+
+log = logging.getLogger('coach')
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
+
+WEB = Path(__file__).resolve().parent.parent / 'web'
+kb = KB()
+PASSCODE = os.environ.get('APP_PASSCODE', '')
+MODELS = [m.strip() for m in os.environ.get('LIVE_MODELS', 'gemini-3.8-live,gemini-3.8-live-extended-thinking').split(',') if m.strip()]
+MODEL = MODELS[0]
+NEON = os.environ.get('NEON_MODEL', 'gemini-4-neon')
+NEON_THINKING = os.environ.get('NEON_THINKING', 'high')
+LOCATION = os.environ.get('GOOGLE_CLOUD_LOCATION', 'us-central1')
+VOICE = os.environ.get('VOICE_NAME', 'Puck')
+MOCK = os.environ.get('MOCK_LIVE') == '1'
+
+app = FastAPI(title='Infosys voice coach')
+
+
+def check(code):
+    if not PASSCODE:
+        return MOCK  # refuse to run open on the internet without a passcode
+    return hmac.compare_digest((code or '').encode(), PASSCODE.encode())
+
+
+@app.get('/')
+def index():
+    return FileResponse(WEB / 'index.html')
+
+
+app.mount('/static', StaticFiles(directory=WEB), name='static')
+
+
+@app.get('/api/info')
+def info():
+    return {'model': 'mock' if MOCK else MODEL, 'models': MODELS, 'neon': NEON, 'built': kb.built, 'counts': kb.counts,
+            'labels': kb.labels, 'total': len(kb.docs), 'passcode_set': bool(PASSCODE)}
+
+
+@app.get('/api/search')
+def search(q: str, source: str | None = None, k: int = 20, x_passcode: str | None = Header(None)):
+    if not check(x_passcode):
+        raise HTTPException(401, 'wrong passcode')
+    return [{key: d.get(key) for key in ('id', 'src', 'title', 'rating', 'patterns', 'brief')}
+            for d in kb.search(q, k=min(k, 50), source=source or None)]
+
+
+@app.get('/api/problem/{pid}')
+def problem(pid: str, x_passcode: str | None = Header(None)):
+    if not check(x_passcode):
+        raise HTTPException(401, 'wrong passcode')
+    d = kb.get(pid)
+    if not d:
+        raise HTTPException(404, 'not found')
+    return kb.card(d)
+
+
+@app.get('/api/check')
+async def check_models(x_passcode: str | None = Header(None)):
+    """Tries each model once so the user can see what their key/project can use."""
+    if not check(x_passcode):
+        raise HTTPException(401, 'wrong passcode')
+    if MOCK:
+        return {'backend': 'mock', 'results': []}
+    out = []
+    client = make_client()
+    try:
+        from google.genai import types
+        r = await asyncio.wait_for(client.aio.models.generate_content(
+            model=NEON, contents='Reply with the single word OK.',
+            config=types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_level='low'))), 60)
+        out.append({'model': NEON, 'ok': True, 'detail': (r.text or '').strip()[:40]})
+    except Exception as e:
+        out.append({'model': NEON, 'ok': False, 'detail': f'{type(e).__name__}: {e}'[:300]})
+    from google.genai import types
+    for m in MODELS:
+        try:
+            async def probe():
+                async with client.aio.live.connect(model=m, config=types.LiveConnectConfig(response_modalities=['AUDIO'])):
+                    return True
+            await asyncio.wait_for(probe(), 30)
+            out.append({'model': m, 'ok': True, 'detail': 'live session opened'})
+        except Exception as e:
+            out.append({'model': m, 'ok': False, 'detail': f'{type(e).__name__}: {e}'[:300]})
+    backend = 'vertex' if (os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY')) else 'gemini-api'
+    return {'backend': backend, 'results': out}
+
+
+@app.get('/healthz')
+def health():
+    return {'ok': True}
+
+
+# ---------------------------------------------------------------- tools the model can call
+
+def run_tool(name, args, shown):
+    """Returns (result for the model, cards to show on screen)."""
+    args = args or {}
+    if name == 'search_problems':
+        hits = kb.search(args.get('query', ''), k=int(args.get('k') or 5), source=args.get('source'))
+        return {'results': [kb.summary(d) for d in hits]}, []
+    if name == 'get_problem':
+        d = kb.get(args.get('id', ''))
+        if not d:
+            hits = kb.search(args.get('id', ''), k=1)
+            d = hits[0] if hits else None
+        if not d:
+            return {'error': 'No problem with that id. Use search_problems first.'}, []
+        return {'problem': kb.summary(d, with_code=bool(args.get('include_code', True)))}, [kb.card(d)]
+    if name == 'show_on_screen':
+        d = kb.get(args.get('id', ''))
+        if not d:
+            return {'error': 'unknown id'}, []
+        return {'shown': d['id'], 'section': args.get('section', 'all')}, [kb.card(d) | {'focus': args.get('section', 'all')}]
+    if name == 'get_playbook':
+        secs = kb.playbook_search(args.get('topic', ''), k=3)
+        return {'sections': [{'title': s['title'], 'text': s['text'][:3500]} for s in secs]}, []
+    return {'error': f'unknown tool {name}'}, []
+
+
+# ---------------------------------------------------------------- live session
+
+_client = None
+
+
+def make_client():
+    global _client
+    if _client is None:
+        from google import genai
+        if os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY'):
+            _client = genai.Client(vertexai=True, project=os.environ.get('GOOGLE_CLOUD_PROJECT'), location=LOCATION)
+        else:
+            # the Live endpoint only exists under v1beta/v1alpha for API keys (v1 returns 404)
+            from google.genai import types
+            _client = genai.Client(api_key=os.environ['GEMINI_API_KEY'],
+                                   http_options=types.HttpOptions(api_version=os.environ.get('GEMINI_API_VERSION', 'v1beta')))
+    return _client
+
+
+NEON_SYSTEM = """You are a world-class competitive programmer helping a student prepare for the Infosys SP/DSE
+coding test. Answer in this order, briefly: 1) Pattern and the cue in the statement that gives it away.
+2) Key idea and why it is correct (counterexample for the obvious wrong approach if there is one).
+3) Steps. 4) Time and space complexity against the constraints. 5) Edge cases that break test cases.
+6) Clean, tested-style C++17 (bits/stdc++.h, long long, fast IO) in one code block.
+If the student sent their own code, find the bugs first, explain each one, then give the fixed code.
+The related problems from the student's database are given as context; reuse their notes where they fit
+and say which problem id is closest. Do not pad. Plain text plus one C++ code block."""
+
+
+async def ask_neon(question, code=None, problem_id=None):
+    from google.genai import types
+    ctx = []
+    if problem_id and kb.get(problem_id):
+        ctx.append(kb.summary(kb.get(problem_id), with_code=True))
+    pid = kb.get(problem_id)['id'] if problem_id and kb.get(problem_id) else None
+    for d in kb.search(question, k=3):
+        if d['id'] != pid:
+            ctx.append(kb.summary(d))
+    prompt = f"Question from the student:\n{question}\n"
+    if code:
+        prompt += f"\nStudent's code:\n```cpp\n{code}\n```\n"
+    prompt += "\nRelated problems from the database (JSON):\n" + json.dumps(ctx[:4], ensure_ascii=False)[:20000]
+    cfg = types.GenerateContentConfig(system_instruction=NEON_SYSTEM,
+                                      thinking_config=types.ThinkingConfig(thinking_level=NEON_THINKING))
+    try:
+        r = await make_client().aio.models.generate_content(model=NEON, contents=prompt, config=cfg)
+    except Exception as e:
+        if 'thinking' in str(e).lower():  # model doesn't take a thinking level: retry plain
+            r = await make_client().aio.models.generate_content(
+                model=NEON, contents=prompt, config=types.GenerateContentConfig(system_instruction=NEON_SYSTEM))
+        else:
+            raise
+    return r.text or ''
+
+
+def live_config(model, mode, speed, handle):
+    from google.genai import types
+    tools = [dict(t) for t in TOOLS]
+    for t in tools:
+        if t['name'] == 'ask_neon':
+            t['behavior'] = 'NON_BLOCKING'  # keep talking while Neon thinks
+    return types.LiveConnectConfig(
+        response_modalities=['AUDIO'],
+        system_instruction=system_prompt(mode, speed, kb),
+        tools=[{'function_declarations': tools}],
+        speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
+            prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE))),
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
+        thinking_config=types.ThinkingConfig(thinking_level='medium') if 'extended-thinking' in model else None,
+        session_resumption=types.SessionResumptionConfig(handle=handle) if handle is not None else types.SessionResumptionConfig(),
+    )
+
+
+@app.websocket('/ws')
+async def ws_endpoint(ws: WebSocket):
+    await ws.accept()
+    try:
+        start = json.loads(await ws.receive_text())
+    except Exception:
+        await ws.close(code=1003)
+        return
+    if not check(start.get('passcode')):
+        await ws.send_json({'type': 'error', 'text': 'Wrong passcode.'})
+        await ws.close(code=4001)
+        return
+    mode = start.get('mode', 'coach')
+    speed = start.get('speed', '1')
+    handle = start.get('resume') or None
+    focus = start.get('focus')
+    model = start.get('model') if start.get('model') in MODELS else MODEL
+    log.info('session start mode=%s speed=%s resume=%s', mode, speed, bool(handle))
+    if MOCK:
+        from mock_live import run_mock
+        await run_mock(ws, run_tool, focus)
+        return
+    try:
+        client = make_client()
+        async with client.aio.live.connect(model=model, config=live_config(model, mode, speed, handle)) as session:
+            await ws.send_json({'type': 'ready', 'model': model, 'neon': NEON})
+            if focus and kb.get(focus) and not handle:
+                d = kb.get(focus)
+                await ws.send_json({'type': 'cards', 'items': [kb.card(d)]})
+                await session.send_realtime_input(text=f'(I have problem {d["id"]} "{d.get("title", "")}" open on my screen. '
+                                                       f'Call get_problem for it, then start coaching me on it.)')
+            await pump(ws, session, model)
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:  # show the real reason (wrong model id, region, permission) to the user
+        log.exception('live session failed')
+        try:
+            await ws.send_json({'type': 'error', 'text': f'{type(e).__name__}: {e}'[:600]})
+            await ws.close()
+        except Exception:
+            pass
+
+
+async def pump(ws, session, model):
+    from google.genai import types
+    shown, bg = set(), set()
+    send_lock = asyncio.Lock()
+
+    async def handle_tool(fc):
+        args = dict(fc.args or {})
+        t0 = time.time()
+        await ws.send_json({'type': 'tool', 'name': fc.name, 'args': {k: v for k, v in args.items() if k != 'code'}})
+        try:
+            if fc.name == 'ask_neon':
+                if not args.get('code') and last_code['text']:
+                    args['code'] = last_code['text']
+                text = await ask_neon(args.get('question', ''), args.get('code'), args.get('problem_id'))
+                await ws.send_json({'type': 'neon', 'question': args.get('question', ''), 'text': text})
+                result, cards = {'answer': text[:12000]}, []
+            else:
+                result, cards = run_tool(fc.name, args, shown)
+        except Exception as e:
+            log.exception('tool failed')
+            result, cards = {'error': f'{type(e).__name__}: {e}'[:400]}, []
+            if fc.name == 'ask_neon':
+                await ws.send_json({'type': 'error', 'text': f'Neon call failed: {e}'[:400]})
+        log.info('tool %s %.0fms', fc.name, (time.time() - t0) * 1000)
+        if cards:
+            await ws.send_json({'type': 'cards', 'items': cards})
+        resp = types.FunctionResponse(id=fc.id, name=fc.name, response=result)
+        if fc.name == 'ask_neon' and 'extended-thinking' not in model:  # extended thinking rejects scheduling
+            resp.scheduling = types.FunctionResponseScheduling.WHEN_IDLE
+        async with send_lock:
+            await session.send_tool_response(function_responses=[resp])
+
+    last_code = {'text': ''}
+
+    async def upstream():
+        while True:
+            msg = await ws.receive()
+            if msg.get('type') == 'websocket.disconnect':
+                raise WebSocketDisconnect()
+            if msg.get('bytes'):
+                await session.send_realtime_input(audio=types.Blob(data=msg['bytes'], mime_type='audio/pcm;rate=16000'))
+            elif msg.get('text'):
+                m = json.loads(msg['text'])
+                if m.get('type') == 'text' and m.get('text'):
+                    await session.send_realtime_input(text=m['text'])
+                elif m.get('type') == 'code' and m.get('text'):
+                    last_code['text'] = m['text'][:20000]
+                    await session.send_realtime_input(text='(I pasted my C++ code. Call ask_neon to review it for bugs and '
+                                                           'explain what is wrong and how to fix it. My note: '
+                                                           + (m.get('note') or 'please review') + ')')
+                elif m.get('type') == 'focus' and kb.get(m.get('id', '')):
+                    d = kb.get(m['id'])
+                    await session.send_realtime_input(text=f'(I just opened problem {d["id"]} "{d.get("title", "")}" on my screen. '
+                                                           f'Call get_problem for it and coach me on it.)')
+                elif m.get('type') == 'audio_end':
+                    await session.send_realtime_input(audio_stream_end=True)
+
+    async def downstream():
+        while True:
+            async for r in session.receive():
+                if r.session_resumption_update and r.session_resumption_update.resumable and r.session_resumption_update.new_handle:
+                    await ws.send_json({'type': 'resume_handle', 'handle': r.session_resumption_update.new_handle})
+                if r.go_away:
+                    await ws.send_json({'type': 'go_away'})
+                if r.tool_call:
+                    for fc in r.tool_call.function_calls or []:
+                        task = asyncio.create_task(handle_tool(fc))
+                        bg.add(task)
+                        task.add_done_callback(bg.discard)
+                sc = r.server_content
+                if not sc:
+                    continue
+                if sc.interrupted:
+                    await ws.send_json({'type': 'interrupted'})
+                if sc.input_transcription and sc.input_transcription.text:
+                    await ws.send_json({'type': 'transcript', 'who': 'you', 'text': sc.input_transcription.text})
+                if sc.output_transcription and sc.output_transcription.text:
+                    await ws.send_json({'type': 'transcript', 'who': 'coach', 'text': sc.output_transcription.text})
+                if sc.model_turn:
+                    for part in sc.model_turn.parts or []:
+                        if part.inline_data and part.inline_data.data:
+                            await ws.send_bytes(part.inline_data.data)
+                if sc.turn_complete:
+                    await ws.send_json({'type': 'turn_complete'})
+
+    tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+    for t in pending:
+        t.cancel()
+    for t in done:
+        if t.exception() and not isinstance(t.exception(), WebSocketDisconnect):
+            raise t.exception()
