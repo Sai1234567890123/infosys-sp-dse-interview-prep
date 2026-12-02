@@ -66,8 +66,12 @@ for s in voice-coach-gemini-key voice-coach-passcode; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$SA" \
     --role=roles/secretmanager.secretAccessor >/dev/null
 done
-gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
-  --role=roles/aiplatform.user --condition=None >/dev/null || true
+# the default compute account also builds the container (source deploys), so it needs the builder role
+for role in roles/aiplatform.user roles/run.builder roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
+  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+    --role="$role" --condition=None >/dev/null 2>&1 || echo "    could not grant $role (ask the project owner)"
+done
+sleep 20  # IAM changes take a few seconds to apply
 
 # Add the 20,000-problem database export if the problem-db job has produced one
 EXPORT="gs://${PROJECT}-problem-db/v1/export/voice_kb_extra"
@@ -80,7 +84,7 @@ if gcloud storage ls "$EXPORT/" >/dev/null 2>&1; then
 fi
 
 echo "==> Building and deploying (3 to 5 minutes)"
-gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated \
+gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated --quiet \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \
   --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest \
   --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@LIVE_MODELS=${LIVE_MODELS:-gemini-3.8-live,gemini-3.8-live-extended-thinking}@NEON_MODEL=${NEON_MODEL:-gemini-4-neon}"
