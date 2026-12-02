@@ -11,9 +11,10 @@ import time
 import requests
 
 API = 'https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent'
-# USD per million tokens. Defaults are gemini-4-neon's standard (non-batch) prices; override with env vars.
-PRICE_IN = float(os.environ.get('PRICE_IN_PER_M', '3'))
-PRICE_OUT = float(os.environ.get('PRICE_OUT_PER_M', '15'))
+# Standard (non-batch) USD per million tokens, from Google's launch posts (checked 2026-12-02).
+# Carbon's intro $2/$10 ended 2026-11-30; Argon is assumed to have moved with it. Override with env vars.
+PRICES = {'gemini-4-hydrogen': (1.5, 7.5), 'gemini-4-neon': (3, 15),
+          'gemini-4-argon': (4, 20), 'gemini-4-carbon': (4, 20)}
 
 
 class BudgetExceeded(Exception):
@@ -35,7 +36,10 @@ class Model:
                 self.mock = json.load(f)
 
     def cost(self, tin, tout):
-        return tin / 1e6 * PRICE_IN + tout / 1e6 * PRICE_OUT
+        pin, pout = PRICES.get(self.model, (4, 20))  # unknown model: assume the highest price
+        pin = float(os.environ.get('PRICE_IN_PER_M') or pin)
+        pout = float(os.environ.get('PRICE_OUT_PER_M') or pout)
+        return tin / 1e6 * pin + tout / 1e6 * pout
 
     def chat(self, turns, system, pid=''):
         """turns: list of (role, text) with role 'user' or 'model'. Returns (text, usd)."""

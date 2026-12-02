@@ -19,7 +19,7 @@ TASKS="${TASKS:-40}"
 THREADS="${THREADS:-4}"
 TIERS="${TIERS:-A,B,C}"
 SRC="${SRC:-cf,lc}"
-MODEL="${MODEL:-gemini-4-neon}"
+MODEL="${MODEL:-gemini-4-hydrogen}"   # cheapest; retry failures with MODEL=gemini-4-neon RETRY_FAILED=1
 gcloud config set project "$PROJECT" >/dev/null
 SA="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
 
@@ -67,13 +67,13 @@ for k in sorted(c): print('  %-3s %-14s %6d' % (k[0], k[1], c[k]))
 print('  total', sum(c.values()))"
   echo "Setup done. Next: bash run.sh $PROJECT pilot";;
 pilot)
-  execute 2 "^@^LIMIT=40@MAX_USD=${3:-10}@TIERS=A@SRC=$SRC@MODEL=$MODEL" solve
+  execute 2 "^@^LIMIT=40@MAX_USD=${3:-10}@TIERS=A@SRC=$SRC@MODEL=$MODEL@RETRY_FAILED=${RETRY_FAILED:-0}" solve
   bash "$0" "$PROJECT" status;;
 run)
   MAX="${3:?Give a budget in USD, e.g. bash run.sh $PROJECT run 300}"
   echo "==> Running $TASKS tasks x $THREADS threads, tiers $TIERS, stopping at \$$MAX"
   gcloud run jobs execute "$JOB" --region "$REGION" --tasks "$TASKS" \
-    --update-env-vars "^@^MAX_USD=$MAX@TIERS=$TIERS@SRC=$SRC@MODEL=$MODEL@THREADS=$THREADS" --args solve --async
+    --update-env-vars "^@^MAX_USD=$MAX@TIERS=$TIERS@SRC=$SRC@MODEL=$MODEL@THREADS=$THREADS@RETRY_FAILED=${RETRY_FAILED:-0}" --args solve --async
   echo "Started. Check progress any time with: bash run.sh $PROJECT status";;
 status)
   gcloud storage ls "$OUT/runs/" >/dev/null 2>&1 || { echo "No runs yet."; exit 0; }

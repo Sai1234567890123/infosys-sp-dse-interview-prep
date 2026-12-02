@@ -14,7 +14,7 @@ cases. Every solution is compiled and run before it is stored.
    search, graphs and so on) and LeetCode Medium/Hard problems. Tier B covers the other rated problems, and tier C
    covers the rest, including interactive ones. Tier P is LeetCode Premium, which has no public statement, so it
    is listed with its link only.
-3. **Solve.** Gemini (`gemini-4-neon` by default) reads the statement and returns its own paraphrase, the notes,
+3. **Solve.** Gemini (`gemini-4-hydrogen` by default; `MODEL=gemini-4-neon RETRY_FAILED=1` re-tries the failures with the stronger model) reads the statement and returns its own paraphrase, the notes,
    the solution, a brute force, a random small-test generator, and a checker when several answers are valid.
 4. **Test.** The container compiles everything with g++, runs the samples, then runs 150 random small tests
    comparing the solution with the brute force. When a test fails, the error goes back to the model, up to 3
@@ -41,8 +41,9 @@ bash run.sh YOUR_PROJECT_ID export       # BigQuery + voice coach files
 
 The Gemini key is the voice coach's (`voice-coach-gemini-key` in Secret Manager). If it doesn't exist yet,
 `setup` creates it straight into Secret Manager, and it is never printed. The budget is split evenly across
-tasks, and each task stops when its share is spent. Prices are set by `PRICE_IN_PER_M` and `PRICE_OUT_PER_M`
-(default $3 and $15, the standard Neon price) and include thinking tokens. For a second safety net, add a
+tasks, and each task stops when its share is spent. Prices per model are in `pipeline/llm.py` (Hydrogen $1.50/$7.50, Neon $3/$15,
+Argon and Carbon $4/$20 per million tokens) and can be overridden with `PRICE_IN_PER_M` and `PRICE_OUT_PER_M`.
+Thinking tokens count as output. For a second safety net, add a
 billing budget alert in the Cloud console.
 
 ## Test it without any cloud or model
