@@ -24,13 +24,29 @@ gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregi
 
 secret_exists() { gcloud secrets describe "$1" >/dev/null 2>&1; }
 
-if ! secret_exists voice-coach-gemini-key; then
+new_key() {  # creates a Gemini-only API key and stores it as a new secret version, never printing it
+  local id="voice-coach-$(date +%s)"
+  gcloud services api-keys create --key-id="$id" --display-name="voice-coach" \
+    --api-target=service=generativelanguage.googleapis.com >/dev/null 2>&1
+  local key; key=$(gcloud services api-keys get-key-string "$id" --format='value(keyString)' 2>/dev/null)
+  [ -n "$key" ] || { echo "Could not create the API key."; exit 1; }
+  if secret_exists voice-coach-gemini-key; then
+    printf '%s' "$key" | gcloud secrets versions add voice-coach-gemini-key --data-file=- >/dev/null 2>&1
+  else
+    printf '%s' "$key" | gcloud secrets create voice-coach-gemini-key --data-file=- --replication-policy=automatic >/dev/null 2>&1
+  fi
+  echo "    key $id stored in Secret Manager"
+}
+
+if [ "${ROTATE_KEY:-0}" = "1" ]; then
+  echo "==> Replacing the Gemini API key (old keys named voice-coach* are deleted)"
+  for k in $(gcloud services api-keys list --filter='displayName=voice-coach' --format='value(name)' 2>/dev/null); do
+    gcloud services api-keys delete "$k" --quiet >/dev/null 2>&1 || true
+  done
+  new_key
+elif ! secret_exists voice-coach-gemini-key; then
   echo "==> Creating a Gemini API key limited to the Gemini API, stored only in Secret Manager"
-  gcloud services api-keys describe voice-coach >/dev/null 2>&1 || \
-    gcloud services api-keys create --key-id=voice-coach --display-name="voice-coach" \
-      --api-target=service=generativelanguage.googleapis.com >/dev/null
-  gcloud services api-keys get-key-string voice-coach --format='value(keyString)' | \
-    gcloud secrets create voice-coach-gemini-key --data-file=- --replication-policy=automatic
+  new_key
 fi
 
 if ! secret_exists voice-coach-passcode; then
