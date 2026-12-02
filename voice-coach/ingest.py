@@ -178,6 +178,24 @@ def split_md(text, prefix):
     return [{'id': f'{prefix}-{i}', 'title': t, 'text': x[:6000]} for i, (t, x) in enumerate(parts)]
 
 
+def exam_playbook(folder):
+    """playbook/playbook.md with {{tpl:name}} filled from playbook/templates.cpp."""
+    md = os.path.join(folder, 'playbook.md')
+    if not os.path.exists(md):
+        warn(f'{md} not found, skipping exam playbook')
+        return []
+    tpl = {}
+    tp = os.path.join(folder, 'templates.cpp')
+    if os.path.exists(tp):
+        for m in re.finditer(r'// == ([\w-]+) ==\n(.*?)// == end ==', open(tp, encoding='utf-8').read(), re.S):
+            if m.group(1) != 'name':
+                tpl[m.group(1)] = m.group(2).strip()
+    text = open(md, encoding='utf-8').read()
+    text = re.sub(r'\{\{tpl:([\w-]+)\}\}', lambda m: f"```cpp\n{tpl.get(m.group(1), '')}\n```", text)
+    text = re.sub(r'\{\{count:[^}]*\}\}', '', text)
+    return split_md(text, 'exam')
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--src', default='/mnt/project-files/infosys-prep')
@@ -191,6 +209,7 @@ def main():
     pb = os.path.join(src, '2026_questions', 'pattern_shortcuts_and_study_plan.md')
     if os.path.exists(pb):
         play += split_md(open(pb, encoding='utf-8').read(), 'playbook')
+    play += exam_playbook(os.path.join(src, 'playbook'))
     for f in sorted(glob.glob(os.path.join(src, 'voice_kb_extra', '*.md'))):
         play += split_md(open(f, encoding='utf-8').read(), os.path.basename(f)[:-3])
     for f in sorted(glob.glob(os.path.join(src, 'voice_kb_extra', '*.jsonl'))):

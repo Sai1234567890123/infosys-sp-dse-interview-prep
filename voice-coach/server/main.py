@@ -141,7 +141,8 @@ def run_tool(name, args, shown):
         return {'shown': d['id'], 'section': args.get('section', 'all')}, [kb.card(d) | {'focus': args.get('section', 'all')}]
     if name == 'get_playbook':
         secs = kb.playbook_search(args.get('topic', ''), k=3)
-        return {'sections': [{'title': s['title'], 'text': s['text'][:3500]} for s in secs]}, []
+        cards = [{'id': 'Playbook', 'title': x['title'], 'source': 'Exam playbook', 'statement': x['text']} for x in secs[:1]]
+        return {'sections': [{'title': x['title'], 'text': x['text'][:3500]} for x in secs]}, cards
     return {'error': f'unknown tool {name}'}, []
 
 
