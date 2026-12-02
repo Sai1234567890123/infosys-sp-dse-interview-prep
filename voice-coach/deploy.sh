@@ -83,11 +83,17 @@ if gcloud storage ls "$EXPORT/" >/dev/null 2>&1; then
   python3 ingest.py --base "$TMP/kb_base.json.gz" --extra-dir "$TMP" --out data/kb.json.gz
 fi
 
+USE_VERTEX="${USE_VERTEX:-1}"
+LIVE_LOC="${GOOGLE_CLOUD_LOCATION:-us-central1}"
+NEON_LOC="${NEON_LOCATION:-global}"
+LIVE_M="${LIVE_MODELS:-gemini-3.8-live,gemini-live-2.5-flash-native-audio}"
+NEON_M="${NEON_MODEL:-gemini-4-argon}"
+
 echo "==> Building and deploying (3 to 5 minutes)"
 gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated --quiet \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \
   --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest \
-  --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@LIVE_MODELS=${LIVE_MODELS:-gemini-3.8-live,gemini-3.8-live-extended-thinking}@NEON_MODEL=${NEON_MODEL:-gemini-4-neon}"
+  --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_LOCATION=$LIVE_LOC@NEON_LOCATION=$NEON_LOC@LIVE_MODELS=$LIVE_M@NEON_MODEL=$NEON_M"
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 echo

@@ -7,9 +7,9 @@
     set(k, v) { try { localStorage.setItem('vc-' + k, v); } catch (e) {} },
   };
   let info = { labels: {}, models: [] };
-  let ws = null, ctxIn = null, ctxOut = null, mic = null, micNode = null, player = null;
+  let ws = null, ctxIn = null, ctxOut = null, mic = null, micNode = null, player = null, audioBusy = null;
   let speed = parseFloat(store.get('speed', '1')) || 1;
-  let resumeHandle = null, wantLive = false, coachLine = null, youLine = null, focusId = null;
+  let resumeHandle = null, wantLive = false, wsFatal = false, coachLine = null, youLine = null, focusId = null;
 
   // ---------- setup
   $('#pass').value = store.get('pass', '');
@@ -30,12 +30,14 @@
     info = d;
     $('#kbinfo').textContent = `· ${d.total.toLocaleString()} problems · built ${d.built}`;
     const sel = $('#model');
-    (d.models.length ? d.models : [d.model]).forEach((m) => {
+    const liveOpts = d.models.length ? d.models : [d.model];
+    liveOpts.forEach((m) => {
       const o = document.createElement('option');
       o.value = m; o.textContent = m.includes('extended') ? m + ' (deeper, slower)' : m;
       sel.appendChild(o);
     });
-    sel.value = store.get('model', sel.options[0] && sel.options[0].value);
+    const savedModel = store.get('model', '');
+    sel.value = liveOpts.includes(savedModel) ? savedModel : (sel.options[0] && sel.options[0].value);
     sel.addEventListener('change', () => { store.set('model', sel.value); if (wantLive) restart(); });
     Object.entries(d.counts).forEach(([k, v]) => {
       const o = document.createElement('option'); o.value = k; o.textContent = `${d.labels[k] || k} (${v})`;
@@ -52,28 +54,52 @@
 
   // ---------- audio
   async function startAudio() {
-    if (!ctxOut) {
-      ctxOut = new AudioContext({ sampleRate: 24000 });
-      await ctxOut.audioWorklet.addModule('/static/worklets.js');
-      player = new AudioWorkletNode(ctxOut, 'player');
-      player.connect(ctxOut.destination);
-      player.port.postMessage({ speed });
-      player.port.onmessage = (e) => { if ('playing' in e.data) status(e.data.playing ? 'Coach speaking' : 'Listening', 'live'); };
-    }
-    await ctxOut.resume();
-    if (!mic) {
-      mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-      ctxIn = new AudioContext();
-      await ctxIn.audioWorklet.addModule('/static/worklets.js');
-      micNode = new AudioWorkletNode(ctxIn, 'mic-capture');
-      ctxIn.createMediaStreamSource(mic).connect(micNode);
-      micNode.port.onmessage = (e) => {
-        if (e.data instanceof ArrayBuffer) { if (ws && ws.readyState === 1) ws.send(e.data); }
-        else if ('level' in e.data) $('#level').style.width = Math.min(100, e.data.level * 300) + '%';
-      };
-    }
-    await ctxIn.resume();
-    setMicOn(!$('#ptt').checked);
+    if (audioBusy) return audioBusy;
+    audioBusy = (async () => {
+      if (!player) {
+        const c = new AudioContext({ sampleRate: 24000 });
+        try {
+          await c.resume();
+          await c.audioWorklet.addModule('/static/worklets.js');
+          const p = new AudioWorkletNode(c, 'player');
+          p.connect(c.destination);
+          p.port.postMessage({ speed });
+          p.port.onmessage = (e) => { if ('playing' in e.data) status(e.data.playing ? 'Coach speaking' : 'Listening', 'live'); };
+          ctxOut = c;
+          player = p;
+        } catch (err) {
+          c.close().catch(() => {});
+          throw err;
+        }
+      } else {
+        await ctxOut.resume();
+      }
+      if (!micNode) {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+        const c = new AudioContext();
+        try {
+          await c.resume();
+          await c.audioWorklet.addModule('/static/worklets.js');
+          const node = new AudioWorkletNode(c, 'mic-capture');
+          c.createMediaStreamSource(stream).connect(node);
+          node.port.onmessage = (e) => {
+            if (e.data instanceof ArrayBuffer) { if (ws && ws.readyState === 1) ws.send(e.data); }
+            else if ('level' in e.data) $('#level').style.width = Math.min(100, e.data.level * 300) + '%';
+          };
+          mic = stream;
+          ctxIn = c;
+          micNode = node;
+        } catch (err) {
+          stream.getTracks().forEach((t) => t.stop());
+          c.close().catch(() => {});
+          throw err;
+        }
+      } else {
+        await ctxIn.resume();
+      }
+      setMicOn(!$('#ptt').checked);
+    })();
+    try { return await audioBusy; } finally { audioBusy = null; }
   }
   function setMicOn(on) { if (micNode) micNode.port.postMessage({ on }); }
   function stopAudio() {
@@ -95,6 +121,7 @@
   // ---------- connection
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    wsFatal = false;
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.binaryType = 'arraybuffer';
     status('Connecting…');
@@ -106,7 +133,7 @@
       if (e.data instanceof ArrayBuffer) { if (player) player.port.postMessage(e.data, [e.data]); return; }
       const m = JSON.parse(e.data);
       switch (m.type) {
-        case 'ready': status('Listening', 'live'); line('sys', `Connected to ${m.model}${m.neon ? ' with ' + m.neon + ' for deep answers' : ''}. Say hi, or ask about a problem.`); break;
+        case 'ready': wsFatal = false; status('Listening', 'live'); line('sys', `Connected to ${m.model}${m.neon ? ' with ' + m.neon + ' for deep answers' : ''}. Say hi, or ask about a problem.`); break;
         case 'transcript':
           if (m.who === 'you') { coachLine = null; youLine = youLine || line('you', ''); youLine.textContent += m.text; }
           else { youLine = null; coachLine = coachLine || line('coach', ''); coachLine.textContent += m.text; }
@@ -118,14 +145,15 @@
         case 'neon': showNeon(m); break;
         case 'resume_handle': resumeHandle = m.handle; break;
         case 'go_away': line('sys', 'Session is about to roll over; reconnecting…'); break;
-        case 'error': line('err', m.text); status('Error', 'err'); break;
+        case 'error': if (m.fatal) wsFatal = true; line('err', m.text); status('Error', 'err'); break;
       }
     };
     ws.onclose = (e) => {
       ws = null;
-      if (wantLive && e.code !== 4001) { status('Reconnecting…'); setTimeout(() => wantLive && connect(), 800); }
-      else if (!wantLive) status('Not connected');
-      else { wantLive = false; setGo(false); stopAudio(); status('Wrong passcode', 'err'); }
+      if (e.code === 4001) { wantLive = false; setGo(false); stopAudio(); status('Wrong passcode', 'err'); }
+      else if (wantLive && (wsFatal || e.code === 4002)) { wantLive = false; setGo(false); stopAudio(); status('Error', 'err'); }
+      else if (wantLive) { status('Reconnecting…'); setTimeout(() => wantLive && connect(), 800); }
+      else status('Not connected');
     };
   }
   function toolText(m) {

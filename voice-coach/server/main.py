@@ -7,6 +7,7 @@ back the model's voice (24 kHz PCM), transcripts and the problem cards to show o
 Settings (environment variables):
   GOOGLE_CLOUD_PROJECT   GCP project for Vertex AI (Cloud Run sets credentials itself)
   GOOGLE_CLOUD_LOCATION  Vertex AI region for the Live model (default us-central1)
+  NEON_LOCATION          Vertex AI region for NEON_MODEL (default global when USE_VERTEX=1)
   LIVE_MODELS            comma list of allowed voice models, first is the default
                          (default gemini-3.8-live,gemini-3.8-live-extended-thinking)
   NEON_MODEL             text model for deep coding answers (default gemini-4-neon)
@@ -38,6 +39,7 @@ MODEL = MODELS[0]
 NEON = os.environ.get('NEON_MODEL', 'gemini-4-neon')
 NEON_THINKING = os.environ.get('NEON_THINKING', 'high')
 LOCATION = os.environ.get('GOOGLE_CLOUD_LOCATION', 'us-central1')
+NEON_LOCATION = os.environ.get('NEON_LOCATION') or ('global' if (os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY')) else LOCATION)
 VOICE = os.environ.get('VOICE_NAME', 'Puck')
 MOCK = os.environ.get('MOCK_LIVE') == '1'
 
@@ -90,26 +92,26 @@ async def check_models(x_passcode: str | None = Header(None)):
     if MOCK:
         return {'backend': 'mock', 'results': []}
     out = []
-    client = make_client()
     try:
         from google.genai import types
-        r = await asyncio.wait_for(client.aio.models.generate_content(
+        r = await asyncio.wait_for(make_client(NEON_LOCATION).aio.models.generate_content(
             model=NEON, contents='Reply with the single word OK.',
             config=types.GenerateContentConfig(thinking_config=types.ThinkingConfig(thinking_level='low'))), 60)
-        out.append({'model': NEON, 'ok': True, 'detail': (r.text or '').strip()[:40]})
+        out.append({'model': NEON, 'ok': True, 'detail': ((r.text or '').strip()[:40] or 'ok')})
     except Exception as e:
         out.append({'model': NEON, 'ok': False, 'detail': f'{type(e).__name__}: {e}'[:300]})
     from google.genai import types
+    live_client = make_client(LOCATION)
     for m in MODELS:
         try:
             async def probe():
-                async with client.aio.live.connect(model=m, config=types.LiveConnectConfig(response_modalities=['AUDIO'])):
+                async with live_client.aio.live.connect(model=m, config=types.LiveConnectConfig(response_modalities=['AUDIO'])):
                     return True
             await asyncio.wait_for(probe(), 30)
             out.append({'model': m, 'ok': True, 'detail': 'live session opened'})
         except Exception as e:
             out.append({'model': m, 'ok': False, 'detail': f'{type(e).__name__}: {e}'[:300]})
-    backend = 'vertex' if (os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY')) else 'gemini-api'
+    backend = f'vertex ({LOCATION}, brain={NEON_LOCATION})' if use_vertex() else 'gemini-api'
     return {'backend': backend, 'results': out}
 
 
@@ -148,21 +150,26 @@ def run_tool(name, args, shown):
 
 # ---------------------------------------------------------------- live session
 
-_client = None
+_clients = {}
 
 
-def make_client():
-    global _client
-    if _client is None:
-        from google import genai
-        if os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY'):
-            _client = genai.Client(vertexai=True, project=os.environ.get('GOOGLE_CLOUD_PROJECT'), location=LOCATION)
-        else:
-            # the Live endpoint only exists under v1beta/v1alpha for API keys (v1 returns 404)
-            from google.genai import types
-            _client = genai.Client(api_key=os.environ['GEMINI_API_KEY'],
-                                   http_options=types.HttpOptions(api_version=os.environ.get('GEMINI_API_VERSION', 'v1beta')))
-    return _client
+def use_vertex():
+    return os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY')
+
+
+def make_client(location=None):
+    from google import genai
+    if use_vertex():
+        loc = location or LOCATION
+        if loc not in _clients:
+            _clients[loc] = genai.Client(vertexai=True, project=os.environ.get('GOOGLE_CLOUD_PROJECT'), location=loc)
+        return _clients[loc]
+    if 'api' not in _clients:
+        # the Live endpoint only exists under v1beta/v1alpha for API keys (v1 returns 404)
+        from google.genai import types
+        _clients['api'] = genai.Client(api_key=os.environ['GEMINI_API_KEY'],
+                                       http_options=types.HttpOptions(api_version=os.environ.get('GEMINI_API_VERSION', 'v1beta')))
+    return _clients['api']
 
 
 NEON_SYSTEM = """You are a world-class competitive programmer helping a student prepare for the Infosys SP/DSE
@@ -191,10 +198,10 @@ async def ask_neon(question, code=None, problem_id=None):
     cfg = types.GenerateContentConfig(system_instruction=NEON_SYSTEM,
                                       thinking_config=types.ThinkingConfig(thinking_level=NEON_THINKING))
     try:
-        r = await make_client().aio.models.generate_content(model=NEON, contents=prompt, config=cfg)
+        r = await make_client(NEON_LOCATION).aio.models.generate_content(model=NEON, contents=prompt, config=cfg)
     except Exception as e:
         if 'thinking' in str(e).lower():  # model doesn't take a thinking level: retry plain
-            r = await make_client().aio.models.generate_content(
+            r = await make_client(NEON_LOCATION).aio.models.generate_content(
                 model=NEON, contents=prompt, config=types.GenerateContentConfig(system_instruction=NEON_SYSTEM))
         else:
             raise
@@ -244,7 +251,7 @@ async def ws_endpoint(ws: WebSocket):
         await run_mock(ws, run_tool, focus)
         return
     try:
-        client = make_client()
+        client = make_client(LOCATION)
         async with client.aio.live.connect(model=model, config=live_config(model, mode, speed, handle)) as session:
             await ws.send_json({'type': 'ready', 'model': model, 'neon': NEON})
             if focus and kb.get(focus) and not handle:
@@ -258,8 +265,8 @@ async def ws_endpoint(ws: WebSocket):
     except Exception as e:  # show the real reason (wrong model id, region, permission) to the user
         log.exception('live session failed')
         try:
-            await ws.send_json({'type': 'error', 'text': f'{type(e).__name__}: {e}'[:600]})
-            await ws.close()
+            await ws.send_json({'type': 'error', 'text': f'{type(e).__name__}: {e}'[:600], 'fatal': True})
+            await ws.close(code=4002)
         except Exception:
             pass
 
