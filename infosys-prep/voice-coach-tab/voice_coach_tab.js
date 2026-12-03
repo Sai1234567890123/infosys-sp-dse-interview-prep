@@ -22,6 +22,7 @@
     if (proto.startsWith('http') && (p === '8080' || h.endsWith('.run.app') || h.includes('cloudshell') || h.endsWith('.googleusercontent.com'))) {
       return location.origin;
     }
+    if (h.endsWith('.github.io') || proto === 'https:') return 'https://voice-coach-3rpiqnhwdq-el.a.run.app';
     return 'http://127.0.0.1:8080';
   }
 
