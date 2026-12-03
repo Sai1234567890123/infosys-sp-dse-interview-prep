@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Infosys Voice Coach</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">Infosys Voice Coach <span id="kbinfo" class="muted"></span></div>
+  <div id="status" class="pill">Not connected</div>
+</header>
+
+<main>
+  <section class="left">
+    <div class="panel controls">
+      <label>Passcode <input id="pass" type="password" autocomplete="current-password" placeholder="set at deploy time"></label>
+      <div class="row">
+        <label>Voice model <select id="model"></select></label>
+        <label>Mode
+          <select id="mode">
+            <option value="coach">Coach me (asks me questions)</option>
+            <option value="explain">Explain directly</option>
+            <option value="quiz">Mock interview / quiz</option>
+          </select>
+        </label>
+      </div>
+      <div class="speed" role="radiogroup" aria-label="Voice speed">
+        <span>Speed</span>
+        <button data-speed="1" class="on">Live</button>
+        <button data-speed="1.5">1.5x</button>
+        <button data-speed="2">2x</button>
+        <button data-speed="3">3x</button>
+        <button data-speed="4">4x</button>
+        <button data-speed="5">5x</button>
+      </div>
+      <div class="row">
+        <button id="go" class="primary">Start talking</button>
+        <label class="check"><input id="ptt" type="checkbox"> Hold to talk (Space)</label>
+        <div class="meter"><div id="level"></div></div>
+      </div>
+      <div class="row"><button id="checkBtn" type="button">Check models</button><span id="checkOut" class="small muted"></span></div>
+      <p class="muted small">Use headphones so the coach doesn't hear itself. You can interrupt it any time by talking.</p>
+    </div>
+
+    <div class="panel transcript" id="log" aria-live="polite"></div>
+
+    <form id="ask" class="panel askbar">
+      <input id="askText" placeholder="Type a question, a problem id (Q0123, N29-02, LC 300) or paste a statement" autocomplete="off">
+      <button>Send</button>
+    </form>
+    <details class="panel">
+      <summary>Paste my C++ code for review (Neon checks it)</summary>
+      <textarea id="code" rows="10" spellcheck="false" placeholder="// your solution"></textarea>
+      <div class="row"><input id="codeNote" placeholder="What's wrong? e.g. fails test 7, TLE"><button id="sendCode">Review my code</button></div>
+    </details>
+  </section>
+
+  <section class="right">
+    <div class="panel search">
+      <form id="searchForm" class="row">
+        <input id="q" placeholder="Search 4,000+ problems: pattern, title, id, idea" autocomplete="off">
+        <select id="src"><option value="">All sources</option></select>
+        <button>Search</button>
+      </form>
+      <ul id="results"></ul>
+    </div>
+    <div id="cards"></div>
+  </section>
+</main>
+
+<template id="cardTpl">
+  <article class="panel card">
+    <div class="cardhead">
+      <div><b class="cid"></b> <span class="ctitle"></span><div class="cmeta muted small"></div></div>
+      <button class="coachme">Coach me on this</button>
+    </div>
+    <nav class="tabs"></nav>
+    <div class="tabbody"></div>
+  </article>
+</template>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

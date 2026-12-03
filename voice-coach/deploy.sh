@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Deploy the voice coach to Cloud Run in YOUR Google Cloud project.
+# Run this in Google Cloud Shell (shell.cloud.google.com), from the voice-coach folder:
+#     bash deploy.sh YOUR_PROJECT_ID
+# It creates a Gemini API key straight into Secret Manager (the key is never printed),
+# asks you to choose a passcode, and deploys. Re-running it updates the app.
+set -euo pipefail
+PROJECT="${1:-$(gcloud config get-value project 2>/dev/null)}"
+REGION="${REGION:-asia-south1}"          # Mumbai; change with REGION=... bash deploy.sh
+SERVICE="${SERVICE:-voice-coach}"
+[ -n "$PROJECT" ] || { echo "Usage: bash deploy.sh YOUR_PROJECT_ID"; exit 1; }
+if [ "$PROJECT" = "YOUR_PROJECT_ID" ] || ! gcloud projects describe "$PROJECT" >/dev/null 2>&1; then
+  echo "Project '$PROJECT' not found. Your projects (use the PROJECT_ID column):"
+  gcloud projects list --format="table(projectId,name)"
+  echo "Then run: bash deploy.sh PROJECT_ID"
+  exit 1
+fi
+gcloud config set project "$PROJECT" --quiet >/dev/null
+echo "==> Project $PROJECT, region $REGION"
+
+echo "==> Turning on the APIs (first time takes a minute)"
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
+  secretmanager.googleapis.com generativelanguage.googleapis.com apikeys.googleapis.com aiplatform.googleapis.com
+
+secret_exists() { gcloud secrets describe "$1" >/dev/null 2>&1; }
+
+new_key() {  # creates a Gemini-only API key and stores it as a new secret version, never printing it
+  local id="voice-coach-$(date +%s)"
+  gcloud services api-keys create --key-id="$id" --display-name="voice-coach" \
+    --api-target=service=generativelanguage.googleapis.com >/dev/null 2>&1
+  local key; key=$(gcloud services api-keys get-key-string "$id" --format='value(keyString)' 2>/dev/null)
+  [ -n "$key" ] || { echo "Could not create the API key."; exit 1; }
+  if secret_exists voice-coach-gemini-key; then
+    printf '%s' "$key" | gcloud secrets versions add voice-coach-gemini-key --data-file=- >/dev/null 2>&1
+  else
+    printf '%s' "$key" | gcloud secrets create voice-coach-gemini-key --data-file=- --replication-policy=automatic >/dev/null 2>&1
+  fi
+  echo "    key $id stored in Secret Manager"
+}
+
+if [ "${ROTATE_KEY:-0}" = "1" ]; then
+  echo "==> Replacing the Gemini API key (old keys named voice-coach* are deleted)"
+  for k in $(gcloud services api-keys list --filter='displayName=voice-coach' --format='value(name)' 2>/dev/null); do
+    gcloud services api-keys delete "$k" --quiet >/dev/null 2>&1 || true
+  done
+  new_key
+elif ! secret_exists voice-coach-gemini-key; then
+  echo "==> Creating a Gemini API key limited to the Gemini API, stored only in Secret Manager"
+  new_key
+fi
+
+if [ "${RESET_PASSCODE:-0}" = "1" ] || ! secret_exists voice-coach-passcode; then
+  echo "==> Choose a passcode for the web page (you type it on the page; nobody else can use your credits)"
+  read -r -s -p "Passcode: " PASS; echo
+  [ ${#PASS} -ge 6 ] || { echo "Use at least 6 characters."; exit 1; }
+  if secret_exists voice-coach-passcode; then
+    printf '%s' "$PASS" | gcloud secrets versions add voice-coach-passcode --data-file=- >/dev/null
+  else
+    printf '%s' "$PASS" | gcloud secrets create voice-coach-passcode --data-file=- --replication-policy=automatic >/dev/null
+  fi
+  echo "    passcode saved"
+fi
+
+SA="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
+for s in voice-coach-gemini-key voice-coach-passcode; do
+  gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$SA" \
+    --role=roles/secretmanager.secretAccessor >/dev/null
+done
+# the default compute account also builds the container (source deploys), so it needs the builder role
+for role in roles/aiplatform.user roles/run.builder roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
+  gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
+    --role="$role" --condition=None >/dev/null 2>&1 || echo "    could not grant $role (ask the project owner)"
+done
+sleep 20  # IAM changes take a few seconds to apply
+
+# Add the 20,000-problem database export if the problem-db job has produced one
+EXPORT="gs://${PROJECT}-problem-db/v1/export/voice_kb_extra"
+if gcloud storage ls "$EXPORT/" >/dev/null 2>&1; then
+  echo "==> Adding the problem database export from $EXPORT"
+  TMP=$(mktemp -d)
+  gcloud storage cp "$EXPORT/*" "$TMP/" >/dev/null
+  cp data/kb.json.gz "$TMP/kb_base.json.gz"
+  python3 ingest.py --base "$TMP/kb_base.json.gz" --extra-dir "$TMP" --out data/kb.json.gz
+fi
+
+USE_VERTEX="${USE_VERTEX:-1}"
+LIVE_LOC="${GOOGLE_CLOUD_LOCATION:-us-central1}"
+NEON_LOC="${NEON_LOCATION:-global}"
+LIVE_M="${LIVE_MODELS:-gemini-3.8-live,gemini-live-2.5-flash-native-audio}"
+NEON_M="${NEON_MODEL:-gemini-4-argon}"
+
+echo "==> Building and deploying (3 to 5 minutes)"
+gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated --quiet \
+  --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \
+  --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest \
+  --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_LOCATION=$LIVE_LOC@NEON_LOCATION=$NEON_LOC@LIVE_MODELS=$LIVE_M@NEON_MODEL=$NEON_M"
+
+URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
+echo
+echo "Done. Open $URL , type your passcode, press 'Check models', then 'Start talking'."
