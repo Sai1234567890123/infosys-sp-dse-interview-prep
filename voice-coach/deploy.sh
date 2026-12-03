@@ -89,6 +89,14 @@ NEON_LOC="${NEON_LOCATION:-global}"
 LIVE_M="${LIVE_MODELS:-gemini-3.8-live,gemini-live-2.5-flash-native-audio}"
 NEON_M="${NEON_MODEL:-gemini-4-argon}"
 
+if [ -d "../infosys-prep/website" ]; then
+  echo "==> Staging full Prep Guide website into guide/ (/guide)"
+  mkdir -p guide
+  rm -f guide/*.html guide/*.json
+  cp ../infosys-prep/website/index.html guide/
+  cp ../infosys-prep/website/cloud_db*.json guide/ 2>/dev/null || true
+fi
+
 echo "==> Building and deploying (3 to 5 minutes)"
 gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated --quiet \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \

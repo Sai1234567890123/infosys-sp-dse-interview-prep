@@ -22,6 +22,7 @@ import asyncio, json, logging, os, hmac, time
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -43,7 +44,19 @@ NEON_LOCATION = os.environ.get('NEON_LOCATION') or ('global' if (os.environ.get(
 VOICE = os.environ.get('VOICE_NAME', 'Puck')
 MOCK = os.environ.get('MOCK_LIVE') == '1'
 
+import inspect
 app = FastAPI(title='Infosys voice coach')
+_cors_kw = dict(allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])
+if 'allow_private_network' in inspect.signature(CORSMiddleware.__init__).parameters:
+    _cors_kw['allow_private_network'] = True
+app.add_middleware(CORSMiddleware, **_cors_kw)
+
+
+@app.middleware('http')
+async def add_private_network_header(request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault('Access-Control-Allow-Private-Network', 'true')
+    return resp
 
 
 def check(code):
@@ -58,6 +71,9 @@ def index():
 
 
 app.mount('/static', StaticFiles(directory=WEB), name='static')
+GUIDE = WEB.parent / 'guide'
+if GUIDE.is_dir() and (GUIDE / 'index.html').is_file():
+    app.mount('/guide', StaticFiles(directory=GUIDE, html=True), name='guide')
 
 
 @app.get('/api/info')

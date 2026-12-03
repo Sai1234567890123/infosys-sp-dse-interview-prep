@@ -11,3 +11,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+
+# Staged full prep-guide bundle copied into voice-coach image during deploy
+voice-coach/guide/*.html
+voice-coach/guide/*.json

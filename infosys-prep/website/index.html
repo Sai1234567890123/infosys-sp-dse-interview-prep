@@ -134,6 +134,38 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:24px 16px 40p
 #cdb-topics td:nth-child(2),#cdb-topics td:nth-child(3){text-align:right;font-variant-numeric:tabular-nums}
 #tab-cdb .body p{white-space:pre-line}
 </style>
+<style id="vcoach-css">
+#tab-vcoach .vc-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:14px;align-items:start}
+@media (max-width:900px){#tab-vcoach .vc-grid{grid-template-columns:1fr}}
+#tab-vcoach .vc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+#tab-vcoach .vc-row input[type=text],#tab-vcoach .vc-row input[type=password],#tab-vcoach .vc-row input[type=search],#tab-vcoach .vc-row select{padding:6px 10px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:inherit;color:inherit}
+#tab-vcoach textarea{width:100%;min-height:140px;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;padding:8px;border-radius:6px;border:1px solid rgba(128,128,128,.35);background:inherit;color:inherit;box-sizing:border-box}
+#tab-vcoach .vc-btn,#tab-start .vc-btn{padding:6px 12px;border-radius:6px;border:1px solid rgba(128,128,128,.4);background:rgba(128,128,128,.12);color:inherit;cursor:pointer;font-weight:600}
+#tab-vcoach .vc-btn.primary,#tab-start .vc-btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+#tab-vcoach .vc-btn.on,#tab-vcoach .vc-spd.on{background:#16a34a;border-color:#16a34a;color:#fff}
+#tab-vcoach .vc-spd{padding:4px 8px;border-radius:5px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;cursor:pointer;font-size:12px}
+#tab-vcoach .vc-pill{display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;border:1px solid rgba(128,128,128,.35)}
+#tab-vcoach .vc-pill.live{background:rgba(22,163,74,.18);border-color:#16a34a;color:#15803d}
+#tab-vcoach .vc-pill.ok{background:rgba(37,99,235,.15);border-color:#2563eb}
+#tab-vcoach .vc-pill.warn{background:rgba(220,38,38,.15);border-color:#dc2626;color:#dc2626}
+#tab-vcoach .vc-meter-wrap{height:6px;background:rgba(128,128,128,.2);border-radius:999px;overflow:hidden;margin:6px 0 10px}
+#tab-vcoach #vc-meter{height:100%;width:0;background:#16a34a;transition:width .08s linear}
+#tab-vcoach #vc-log{max-height:280px;overflow:auto;padding:8px;border:1px solid rgba(128,128,128,.25);border-radius:6px;font-size:13.5px;line-height:1.45}
+#tab-vcoach .vc-line{margin:4px 0}
+#tab-vcoach .vc-line.you .vc-who{font-weight:700;color:#2563eb}
+#tab-vcoach .vc-line.coach .vc-who{font-weight:700;color:#16a34a}
+#tab-vcoach .vc-line.err{color:#dc2626}
+#tab-vcoach .vc-line.sys{opacity:.8;font-size:12.5px}
+#tab-vcoach .vc-note{font-size:12.5px;margin-bottom:8px;padding:6px 10px;border-radius:6px;border:1px solid rgba(128,128,128,.25)}
+#tab-vcoach .vc-note.ok{border-color:rgba(22,163,74,.5)}
+#tab-vcoach .vc-note.warn{border-color:rgba(220,38,38,.5)}
+#tab-vcoach .vc-hits{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#tab-vcoach .vc-hit{padding:4px 8px;border-radius:5px;border:1px solid rgba(128,128,128,.35);background:transparent;color:inherit;cursor:pointer;font-size:12px;text-align:left}
+#tab-vcoach .vc-card-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:6px}
+#tab-vcoach .vc-badge{font-size:12px;opacity:.8}
+#tab-vcoach .vc-codewrap{position:relative;margin-top:6px}
+#tab-vcoach .vc-copy{position:absolute;top:6px;right:6px;padding:2px 8px;font-size:11.5px;cursor:pointer}
+</style>
 </head>
 <body>
 <header>
@@ -155,6 +187,7 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:24px 16px 40p
     <button role="tab" data-tab="lc" aria-selected="false">LeetCode (new)</button>
     <button role="tab" data-tab="pb" aria-selected="false">Exam playbook (new)</button>
     <button role="tab" data-tab="cdb" aria-selected="false">Cloud DB (new)</button>
+    <button role="tab" data-tab="vcoach" aria-selected="false">Voice coach (live)</button>
     <button role="tab" data-tab="inf" aria-selected="false">Infosys questions</button>
     <button role="tab" data-tab="cf" aria-selected="false">Codeforces DP</button>
     <button role="tab" data-tab="greedy" aria-selected="false">Greedy</button>
@@ -169,13 +202,12 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:24px 16px 40p
   <section id="tab-start">
     <div class="cards" id="stats"></div>
     <div class="section" id="voice-coach-info">
-      <h2>Voice coach (new)</h2>
+      <h2>Voice coach (live on this page)</h2>
       <ul>
-        <li>A live voice tutor that runs in your Google Cloud. You talk, it answers, quizzes you on patterns and reviews your C++. It knows every problem in this guide (8,851 including the cloud ones).</li>
-        <li><b>Open it:</b> in Google Cloud Shell run <code>gcloud run services proxy voice-coach --region asia-south1 --port 8080</code>, then Web preview, port 8080. Your organisation blocks public links, so this private route is the one that works.</li>
+        <li>A live AI voice tutor that talks back, quizzes you on patterns, searches all <b>8,851</b> problems (Infosys, Codeforces, LeetCode, Playbook), and reviews your C++ with Gemini.</li>
+        <li><b>Run all-in-one (recommended):</b> run <code>gcloud run services proxy voice-coach --region asia-south1 --port 8080</code> and open <code>http://127.0.0.1:8080/guide/</code> (or Web preview on port 8080 <code>/guide/</code>) — your private GCP proxy serves both this entire Prep Guide and the Live Voice Coach together with zero org-policy or iframe blocks.</li>
         <li>Type your passcode, press <b>Check models</b>, then <b>Start talking</b> and allow the microphone.</li>
-        <li>Try: "Quiz me on a DP problem rated 1600", "Explain the key idea of CF 1101C", "Review my code".</li>
-        <li>Update it after new problems: <code>cd ~/infosys-sp-dse-interview-prep && git checkout voice-coach && git pull && cd voice-coach && bash deploy.sh project-12cc4aa5-86b0-4f15-be6</code></li>
+        <li><button type="button" id="vc-open-btn" class="vc-btn primary">Open Voice Coach tab</button></li>
       </ul>
     </div>
     <div class="section">
@@ -731,6 +763,81 @@ vector&lt;ll&gt; sumOfDistances(int n, const vector&lt;vector&lt;int&gt;&gt;&amp
     <div class="more"><button id="cdb-more">Show more</button></div>
   </section>
 
+  <section id="tab-vcoach" class="hidden">
+    <div class="section">
+      <div class="vc-card-head">
+        <h2 style="margin:0">Live Voice Coach (Gemini Live + Deep Reviewer)</h2>
+        <span id="vc-status" class="vc-pill">Not checked yet</span>
+      </div>
+      <div id="vc-kb-badge" class="vc-note">Checking backend connection…</div>
+      <div class="vc-row">
+        <label>Coach URL <input id="vc-host" type="text" style="min-width:240px" placeholder="http://127.0.0.1:8080"></label>
+        <button id="vc-host-reset" type="button" class="vc-btn">Auto</button>
+        <label>Passcode <input id="vc-pass" type="password" autocomplete="current-password" placeholder="Passcode"></label>
+        <label>Mode
+          <select id="vc-mode">
+            <option value="coach">Coach (interview style)</option>
+            <option value="explain">Explain deeply</option>
+            <option value="quiz">Rapid quiz</option>
+          </select>
+        </label>
+        <span>Speed:
+          <button type="button" class="vc-spd" data-speed="1">1x</button>
+          <button type="button" class="vc-spd" data-speed="1.5">1.5x</button>
+          <button type="button" class="vc-spd" data-speed="2">2x</button>
+          <button type="button" class="vc-spd" data-speed="3">3x</button>
+        </span>
+      </div>
+      <div class="vc-row">
+        <button id="vc-check" type="button" class="vc-btn">Check models</button>
+        <button id="vc-talk" type="button" class="vc-btn primary">Start talking</button>
+        <label><input id="vc-ptt" type="checkbox"> Hold Space to talk</label>
+      </div>
+      <div class="vc-meter-wrap"><div id="vc-meter"></div></div>
+    </div>
+
+    <div class="vc-grid">
+      <div>
+        <div class="section">
+          <h3 style="margin-top:0">Live Transcript &amp; Text Prompt</h3>
+          <div id="vc-log"></div>
+          <form id="vc-ask-form" class="vc-row" style="margin-top:8px;margin-bottom:0">
+            <input id="vc-ask" type="search" style="flex:1;min-width:180px" placeholder="Type a question or ask to quiz you on CF 1101C…">
+            <button type="submit" class="vc-btn primary">Send</button>
+          </form>
+        </div>
+
+        <div class="section">
+          <h3 style="margin-top:0">C++ Code Review</h3>
+          <textarea id="vc-code" placeholder="Paste your C++ solution here for bug-hunting &amp; complexity review…"></textarea>
+          <div class="vc-row" style="margin-top:8px;margin-bottom:0">
+            <input id="vc-note" type="text" style="flex:1;min-width:160px" placeholder="Optional question / WA test note">
+            <button id="vc-send-code" type="button" class="vc-btn primary">Review my C++</button>
+          </div>
+        </div>
+      </div>
+
+      <div>
+        <div class="section">
+          <h3 style="margin-top:0">Search 8,851 Problems (KB)</h3>
+          <form id="vc-search-form" class="vc-row" style="margin-bottom:0">
+            <input id="vc-search-q" type="search" style="flex:1;min-width:160px" placeholder="ID (CF 1101C, LC 300) or topic (bitmask dp)…">
+            <select id="vc-search-src">
+              <option value="">All</option>
+              <option value="inf">Infosys</option>
+              <option value="cf">Codeforces</option>
+              <option value="lc">LeetCode</option>
+              <option value="kg">Greedy</option>
+              <option value="kd">DP</option>
+            </select>
+            <button type="submit" class="vc-btn">Search</button>
+          </form>
+          <div id="vc-search-results" class="vc-hits"></div>
+        </div>
+        <div id="vc-cards"></div>
+      </div>
+    </div>
+  </section>
   <section id="tab-inf" class="hidden">
     <div class="controls">
       <input id="inf-q" type="search" placeholder="Search title, pattern, brief…">
@@ -1984,6 +2091,483 @@ document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('cl
     pager();
   }
 })();
+</script>
+<script id="vcoach-js">
+const VC_WORKLETS = "// AudioWorklet processors: microphone capture (to 16 kHz PCM) and playback with a\n// pitch-preserving speed control (WSOLA time stretch), so 2x to 5x still sounds like a voice.\n\nclass MicCapture extends AudioWorkletProcessor {\n  constructor() {\n    super();\n    this.ratio = sampleRate / 16000;\n    this.pos = 0;\n    this.buf = new Int16Array(640); // 40 ms at 16 kHz\n    this.n = 0;\n    this.on = true;\n    this.port.onmessage = (e) => { if (e.data && 'on' in e.data) this.on = e.data.on; };\n  }\n  process(inputs) {\n    const ch = inputs[0] && inputs[0][0];\n    if (!ch) return true;\n    // simple decimation with averaging (speech only, good enough for 16 kHz)\n    let level = 0;\n    while (this.pos < ch.length) {\n      const i = Math.floor(this.pos);\n      const j = Math.min(ch.length, Math.floor(this.pos + this.ratio));\n      let s = 0;\n      for (let k = i; k < Math.max(j, i + 1); k++) s += ch[k];\n      s /= Math.max(1, j - i);\n      level = Math.max(level, Math.abs(s));\n      this.buf[this.n++] = Math.max(-32768, Math.min(32767, s * 32767));\n      if (this.n === this.buf.length) {\n        if (this.on) this.port.postMessage(this.buf.slice().buffer, []);\n        this.n = 0;\n      }\n      this.pos += this.ratio;\n    }\n    this.pos -= ch.length;\n    this.port.postMessage({ level });\n    return true;\n  }\n}\nregisterProcessor('mic-capture', MicCapture);\n\nclass Player extends AudioWorkletProcessor {\n  constructor() {\n    super();\n    this.speed = 1;\n    this.N = 720;            // frame: 30 ms at 24 kHz\n    this.Hs = this.N / 2;    // output hop\n    this.tol = 240;          // search range for the best overlap\n    this.win = new Float32Array(this.N);\n    for (let i = 0; i < this.N; i++) this.win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / this.N);\n    this.reset();\n    this.port.onmessage = (e) => {\n      const d = e.data;\n      if (d instanceof ArrayBuffer) this.push(d);\n      else if (d.speed) { this.speed = d.speed; }\n      else if (d.clear) this.reset();\n      else if (d.flush) this.flushTail = true;\n    };\n  }\n  reset() {\n    this.inp = new Float32Array(0);  // unread input\n    this.ip = 0;                     // nominal start of the next analysis frame (in this.inp)\n    this.prev = -1;                  // actual start of the previous frame, -1 = none\n    this.ola = new Float32Array(this.Hs);   // second half of the previous windowed frame\n    this.out = [];                   // ready output chunks (Float32Array)\n    this.outOff = 0;\n    this.flushTail = false;\n    this.playing = false;\n  }\n  push(ab) {\n    const s16 = new Int16Array(ab);\n    const f = new Float32Array(this.inp.length + s16.length);\n    f.set(this.inp);\n    for (let i = 0; i < s16.length; i++) f[this.inp.length + i] = s16[i] / 32768;\n    this.inp = f;\n    this.flushTail = false;\n  }\n  // produce output from input using WSOLA at this.speed\n  stretch() {\n    const N = this.N, Hs = this.Hs, Ha = Math.round(Hs * this.speed), inp = this.inp;\n    let made = 0;\n    while (made < 4) {\n      let start = this.ip;\n      if (this.prev >= 0) {\n        const lo = Math.max(0, this.ip - this.tol), hi = this.ip + this.tol;\n        if (hi + N > inp.length) break;            // wait for more audio\n        const nat = this.prev + Hs;                  // natural continuation of the previous frame\n        let best = -Infinity;\n        for (let c = lo; c <= hi; c += 2) {\n          let x = 0;\n          for (let k = 0; k < Hs; k += 3) x += inp[nat + k] * inp[c + k];\n          if (x > best) { best = x; start = c; }\n        }\n      } else if (start + N > inp.length) break;\n      const frame = new Float32Array(Hs);\n      for (let k = 0; k < Hs; k++) frame[k] = this.ola[k] + inp[start + k] * this.win[k];\n      for (let k = 0; k < Hs; k++) this.ola[k] = inp[start + Hs + k] * this.win[Hs + k];\n      if (this.prev >= 0) this.out.push(frame);\n      this.prev = start;\n      this.ip += Ha;\n      made++;\n    }\n    // drop input we no longer need\n    const keep = Math.max(0, Math.min(this.prev, this.ip - this.tol));\n    if (keep > 24000) {\n      this.inp = this.inp.slice(keep);\n      this.ip -= keep; this.prev -= keep;\n    }\n  }\n  process(_, outputs) {\n    const o = outputs[0][0];\n    if (this.speed === 1) {\n      // straight playback (Live)\n      let i = 0;\n      while (i < o.length && this.inp.length) {\n        const n = Math.min(o.length - i, this.inp.length);\n        o.set(this.inp.subarray(0, n), i);\n        this.inp = this.inp.subarray(n);\n        i += n;\n      }\n      this.prev = -1; this.ip = 0;\n      this.report(i > 0);\n      return true;\n    }\n    let i = 0;\n    while (i < o.length) {\n      if (!this.out.length) {\n        this.stretch();\n        if (!this.out.length) {\n          if (this.flushTail && this.ip < this.inp.length) {\n            // end of the turn: play what is left without stretching\n            const rest = this.inp.subarray(Math.max(0, this.prev + this.Hs));\n            if (rest.length) this.out.push(rest.slice());\n            this.inp = new Float32Array(0); this.ip = 0; this.prev = -1; this.ola.fill(0);\n          }\n          if (!this.out.length) break;\n        }\n      }\n      const c = this.out[0];\n      const n = Math.min(o.length - i, c.length - this.outOff);\n      o.set(c.subarray(this.outOff, this.outOff + n), i);\n      i += n; this.outOff += n;\n      if (this.outOff >= c.length) { this.out.shift(); this.outOff = 0; }\n    }\n    this.report(i > 0);\n    return true;\n  }\n  report(active) {\n    if (active !== this.playing) { this.playing = active; this.port.postMessage({ playing: active }); }\n  }\n}\nregisterProcessor('player', Player);\n";
+(() => {
+  const g = id => document.getElementById(id);
+  const sectionEl = g('tab-vcoach');
+  if (!sectionEl) return;
+
+  // Toggle this tab alongside existing tabs (start, y2026, lc, pb, cdb, inf, ...)
+  document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('click', () => {
+    const active = b.dataset.tab === 'vcoach';
+    sectionEl.classList.toggle('hidden', !active);
+    if (active) refreshInfo();
+  }));
+
+  const store = {
+    get: (k, d) => { try { const v = localStorage.getItem('vc_' + k); return v === null ? d : v; } catch { return d; } },
+    set: (k, v) => { try { localStorage.setItem('vc_' + k, v); } catch {} },
+  };
+
+  function defaultHost() {
+    const proto = location.protocol;
+    const h = location.hostname || '';
+    const p = location.port || '';
+    if (proto.startsWith('http') && (p === '8080' || h.endsWith('.run.app') || h.includes('cloudshell') || h.endsWith('.googleusercontent.com'))) {
+      return location.origin;
+    }
+    return 'http://127.0.0.1:8080';
+  }
+
+  let speed = parseFloat(store.get('speed', '1')) || 1;
+  let hostVal = store.get('host', '') || defaultHost();
+  let ws = null;
+  let wantLive = false;
+  let wsFatal = false;
+  let resumeHandle = null;
+  let pendingFocus = null;
+  let micCtx = null, playCtx = null, stream = null, micNode = null, player = null;
+  let audioBusy = false;
+  let reconnTimer = null;
+  let coachLine = null, youLine = null;
+  let infoLoadedFor = '';
+
+  const hostInput = g('vc-host');
+  const passInput = g('vc-pass');
+  const modeSel = g('vc-mode');
+  const statusEl = g('vc-status');
+  const kbBadge = g('vc-kb-badge');
+  const talkBtn = g('vc-talk');
+  const checkBtn = g('vc-check');
+  const pttBox = g('vc-ptt');
+  const meterBar = g('vc-meter');
+  const logEl = g('vc-log');
+  const cardsEl = g('vc-cards');
+
+  hostInput.value = hostVal;
+  passInput.value = store.get('pass', '');
+  passInput.addEventListener('input', () => store.set('pass', passInput.value));
+  hostInput.addEventListener('change', () => {
+    hostVal = (hostInput.value || '').trim().replace(/\/+$/, '') || defaultHost();
+    hostInput.value = hostVal;
+    store.set('host', hostVal);
+    infoLoadedFor = '';
+    refreshInfo();
+  });
+  g('vc-host-reset').addEventListener('click', () => {
+    hostVal = defaultHost();
+    hostInput.value = hostVal;
+    store.set('host', hostVal);
+    infoLoadedFor = '';
+    refreshInfo();
+  });
+
+  const apiUrl = (path) => (hostInput.value.trim().replace(/\/+$/, '') || defaultHost()) + path;
+  const wsUrl = () => apiUrl('/ws').replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+
+  function setStatus(txt, cls) {
+    statusEl.textContent = txt;
+    statusEl.className = 'vc-pill' + (cls ? ' ' + cls : '');
+  }
+
+  function appendLine(who, txt) {
+    if (who === 'coach' && coachLine) { coachLine.lastChild.textContent += txt; logEl.scrollTop = logEl.scrollHeight; return; }
+    if (who === 'you' && youLine) { youLine.lastChild.textContent += txt; logEl.scrollTop = logEl.scrollHeight; return; }
+    const d = document.createElement('div');
+    d.className = 'vc-line ' + who;
+    const tag = document.createElement('span');
+    tag.className = 'vc-who';
+    tag.textContent = who === 'you' ? 'You: ' : who === 'coach' ? 'Coach: ' : who === 'err' ? 'Error: ' : '• ';
+    d.append(tag, document.createTextNode(txt));
+    logEl.append(d);
+    logEl.scrollTop = logEl.scrollHeight;
+    if (who === 'coach') { coachLine = d; youLine = null; }
+    else if (who === 'you') { youLine = d; coachLine = null; }
+    else { coachLine = null; youLine = null; }
+  }
+
+  function diagnoseConnError(err, context) {
+    const inIframe = (() => { try { return window.self !== window.top; } catch { return true; } })();
+    const msg = (err && err.message) ? err.message : String(err || 'network error');
+    if (inIframe && /^https:/i.test(location.protocol) && /^http:\/\/(127\.0\.0\.1|localhost)/i.test(apiUrl(''))) {
+      return `${context} blocked by sandboxed iframe / browser CSP (${msg}). Open http://127.0.0.1:8080/guide/ directly in Chrome while cloud-run-proxy runs.`;
+    }
+    return `${context}: ${msg}. Check Voice Coach server URL (${apiUrl('')}) and ensure cloud-run-proxy is running on 127.0.0.1:8080.`;
+  }
+
+  document.querySelectorAll('.vc-spd').forEach(b => {
+    b.classList.toggle('on', parseFloat(b.dataset.speed) === speed);
+    b.addEventListener('click', () => {
+      speed = parseFloat(b.dataset.speed) || 1;
+      store.set('speed', String(speed));
+      document.querySelectorAll('.vc-spd').forEach(x => x.classList.toggle('on', x === b));
+      if (player) player.port.postMessage({ speed });
+    });
+  });
+
+  async function refreshInfo() {
+    const base = apiUrl('');
+    if (infoLoadedFor === base) return;
+    try {
+      const r = await fetch(apiUrl('/api/info'));
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const info = await r.json();
+      infoLoadedFor = base;
+      const models = (info.models || [info.model]).filter(Boolean).join(', ');
+      kbBadge.textContent = `Connected: ${info.total} KB problems (built ${info.built || 'n/a'}) · Live: ${models} · Reviewer: ${info.neon || 'gemini'}`;
+      kbBadge.className = 'vc-note ok';
+      if (!wantLive) setStatus('Ready (' + base + ')', 'ok');
+    } catch (err) {
+      kbBadge.textContent = diagnoseConnError(err, 'Backend unreachable');
+      kbBadge.className = 'vc-note warn';
+      if (!wantLive) setStatus('Offline', 'warn');
+    }
+  }
+
+  async function addInlineWorklets(ctx) {
+    const src = (typeof VC_WORKLETS !== 'undefined') ? VC_WORKLETS : '';
+    if (!src) throw new Error('AudioWorklet bundle missing');
+    const blob = new Blob([src], { type: 'application/javascript' });
+    const url = URL.createObjectURL(blob);
+    try {
+      await ctx.audioWorklet.addModule(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  async function startAudio() {
+    while (audioBusy) await new Promise(r => setTimeout(r, 40));
+    audioBusy = true;
+    try {
+      await stopAudioInner();
+      const P = window.AudioContext || window.webkitAudioContext;
+      playCtx = new P({ sampleRate: 24000 });
+      await playCtx.resume();
+      await addInlineWorklets(playCtx);
+      player = new AudioWorkletNode(playCtx, 'player');
+      player.port.postMessage({ speed });
+      player.port.onmessage = e => {
+        if (e.data && 'playing' in e.data) {
+          setStatus(e.data.playing ? 'Coach speaking' : 'Listening', 'live');
+        }
+      };
+      player.connect(playCtx.destination);
+
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      micCtx = new P({ sampleRate: 16000 });
+      await micCtx.resume();
+      await addInlineWorklets(micCtx);
+      micNode = new AudioWorkletNode(micCtx, 'mic-capture');
+      micNode.port.onmessage = e => {
+        if (e.data instanceof ArrayBuffer) {
+          if (ws && ws.readyState === 1) ws.send(e.data);
+        } else if (e.data && 'level' in e.data) {
+          meterBar.style.width = Math.min(100, Math.round(e.data.level * 500)) + '%';
+        }
+      };
+      micCtx.createMediaStreamSource(stream).connect(micNode);
+      setMicOn(!pttBox.checked);
+    } catch (err) {
+      await stopAudioInner();
+      throw err;
+    } finally {
+      audioBusy = false;
+    }
+  }
+
+  function setMicOn(on) {
+    if (micNode) micNode.port.postMessage({ on });
+  }
+
+  async function stopAudioInner() {
+    try { if (stream) stream.getTracks().forEach(t => t.stop()); } catch {}
+    try { if (micCtx && micCtx.state !== 'closed') await micCtx.close(); } catch {}
+    try { if (playCtx && playCtx.state !== 'closed') await playCtx.close(); } catch {}
+    stream = null; micCtx = null; playCtx = null; micNode = null; player = null;
+    meterBar.style.width = '0%';
+  }
+
+  async function stopAll(reason) {
+    wantLive = false;
+    clearTimeout(reconnTimer);
+    if (ws) { try { ws.close(1000); } catch {} ws = null; }
+    await stopAudioInner();
+    talkBtn.textContent = 'Start talking';
+    talkBtn.classList.remove('on');
+    setStatus(reason || 'Disconnected', reason && /error|wrong|fail/i.test(reason) ? 'warn' : '');
+  }
+
+  pttBox.addEventListener('change', () => setMicOn(!pttBox.checked));
+  const isTypingTarget = e => e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  window.addEventListener('keydown', e => {
+    if (!wantLive || !pttBox.checked || isTypingTarget(e)) return;
+    if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) setMicOn(true); }
+  });
+  window.addEventListener('keyup', e => {
+    if (!wantLive || !pttBox.checked || isTypingTarget(e)) return;
+    if (e.code === 'Space') {
+      setMicOn(false);
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'audio_end' }));
+    }
+  });
+
+  function connectWs() {
+    wsFatal = false;
+    setStatus('Connecting…', '');
+    try {
+      ws = new WebSocket(wsUrl());
+    } catch (err) {
+      appendLine('err', diagnoseConnError(err, 'WebSocket failed'));
+      stopAll('Connection error');
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        passcode: passInput.value,
+        mode: modeSel.value,
+        speed: String(speed),
+        resume: resumeHandle,
+        focus: pendingFocus,
+      }));
+      pendingFocus = null;
+    };
+    ws.onmessage = e => {
+      if (e.data instanceof ArrayBuffer) {
+        if (player) player.port.postMessage(e.data, [e.data]);
+        return;
+      }
+      let m;
+      try { m = JSON.parse(e.data); } catch { return; }
+      switch (m.type) {
+        case 'ready':
+          setStatus('Listening (' + (m.model || 'live') + ')', 'live');
+          appendLine('sys', `Connected (${m.model || 'live'} + ${m.neon || 'reviewer'}). Speak or type below.`);
+          break;
+        case 'transcript':
+          appendLine(m.who === 'you' ? 'you' : 'coach', m.text || '');
+          break;
+        case 'tool':
+          appendLine('sys', `Tool: ${m.name} ${m.args ? JSON.stringify(m.args) : ''}`);
+          break;
+        case 'cards':
+          (m.items || []).forEach(showCard);
+          break;
+        case 'neon':
+          showNeon(m);
+          break;
+        case 'turn_complete':
+          coachLine = null; youLine = null;
+          if (player) player.port.postMessage({ flush: true });
+          break;
+        case 'interrupted':
+          coachLine = null;
+          if (player) player.port.postMessage({ clear: true });
+          break;
+        case 'resume_handle':
+          resumeHandle = m.handle;
+          break;
+        case 'go_away':
+          appendLine('sys', 'Refreshing live session…');
+          if (ws) ws.close(1000);
+          break;
+        case 'error':
+          appendLine('err', m.text || 'Unknown server error');
+          if (m.fatal) wsFatal = true;
+          break;
+      }
+    };
+    ws.onclose = ev => {
+      ws = null;
+      if (ev.code === 4001 || ev.code === 4002 || wsFatal) {
+        stopAll(ev.code === 4001 ? 'Wrong passcode' : 'Session error');
+        return;
+      }
+      if (wantLive) {
+        setStatus('Reconnecting…', 'warn');
+        clearTimeout(reconnTimer);
+        reconnTimer = setTimeout(() => { if (wantLive) connectWs(); }, 1000);
+      } else {
+        setStatus('Disconnected', '');
+      }
+    };
+    ws.onerror = () => {
+      if (wantLive) appendLine('err', diagnoseConnError('WebSocket connection dropped', 'WebSocket'));
+    };
+  }
+
+  talkBtn.addEventListener('click', async () => {
+    if (wantLive) { await stopAll('Disconnected'); return; }
+    if (!passInput.value) { appendLine('err', 'Type your passcode first.'); passInput.focus(); return; }
+    resumeHandle = null;
+    try {
+      await startAudio();
+    } catch (err) {
+      appendLine('err', 'Microphone error: ' + err.message);
+      return;
+    }
+    wantLive = true;
+    talkBtn.textContent = 'Stop talking';
+    talkBtn.classList.add('on');
+    connectWs();
+  });
+
+  checkBtn.addEventListener('click', async () => {
+    checkBtn.disabled = true;
+    try {
+      const r = await fetch(apiUrl('/api/check'), { headers: { 'X-Passcode': passInput.value } });
+      if (r.status === 401) { appendLine('err', 'Wrong passcode.'); setStatus('Wrong passcode', 'warn'); return; }
+      const d = await r.json();
+      appendLine('sys', 'Backend: ' + (d.backend || 'unknown'));
+      (d.results || []).forEach(x => appendLine(x.ok ? 'sys' : 'err', `${x.model}: ${x.ok ? 'OK' : 'FAIL'} — ${x.detail}`));
+    } catch (err) {
+      appendLine('err', diagnoseConnError(err, 'Model check failed'));
+    } finally {
+      checkBtn.disabled = false;
+    }
+  });
+
+  g('vc-ask-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const txt = g('vc-ask').value.trim();
+    if (!txt) return;
+    if (!ws || ws.readyState !== 1) { appendLine('err', 'Press Start talking first to open a live session.'); return; }
+    ws.send(JSON.stringify({ type: 'text', text: txt }));
+    appendLine('you', txt);
+    g('vc-ask').value = '';
+  });
+
+  g('vc-send-code').addEventListener('click', () => {
+    const code = g('vc-code').value.trim();
+    if (!code) { appendLine('err', 'Paste C++ code first.'); return; }
+    if (!ws || ws.readyState !== 1) { appendLine('err', 'Press Start talking first, then click Review my C++.'); return; }
+    ws.send(JSON.stringify({ type: 'code', text: code, note: g('vc-note').value.trim() }));
+    appendLine('you', '[Sent C++ code for Gemini deep review]');
+  });
+
+  g('vc-search-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const qtxt = g('vc-search-q').value.trim();
+    if (!qtxt) return;
+    const src = g('vc-search-src').value;
+    const list = g('vc-search-results');
+    list.textContent = 'Searching…';
+    try {
+      const url = apiUrl('/api/search?q=' + encodeURIComponent(qtxt) + (src ? '&source=' + encodeURIComponent(src) : '') + '&k=12');
+      const r = await fetch(url, { headers: { 'X-Passcode': passInput.value } });
+      if (r.status === 401) { list.textContent = 'Wrong passcode.'; return; }
+      const items = await r.json();
+      list.replaceChildren();
+      if (!items.length) { list.textContent = 'No matches found.'; return; }
+      items.forEach(it => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'vc-hit';
+        b.textContent = `${it.id} — ${it.title || ''}${it.rating ? ' (' + it.rating + ')' : ''}`;
+        b.addEventListener('click', () => loadProblem(it.id));
+        list.append(b);
+      });
+    } catch (err) {
+      list.textContent = diagnoseConnError(err, 'Search failed');
+    }
+  });
+
+  async function loadProblem(pid) {
+    try {
+      const r = await fetch(apiUrl('/api/problem/' + encodeURIComponent(pid)), { headers: { 'X-Passcode': passInput.value } });
+      if (r.status === 401) { appendLine('err', 'Enter passcode first to load problem details.'); return; }
+      if (!r.ok) { appendLine('err', 'Problem ' + pid + ' not found in KB.'); return; }
+      const card = await r.json();
+      showCard(card);
+      if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'focus', id: card.id }));
+      else pendingFocus = card.id;
+    } catch (err) {
+      appendLine('err', diagnoseConnError(err, 'Problem load failed'));
+    }
+  }
+
+  function codeBlock(code) {
+    const wrap = document.createElement('div');
+    wrap.className = 'vc-codewrap';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'vc-copy';
+    btn.textContent = 'Copy C++';
+    btn.addEventListener('click', () => navigator.clipboard.writeText(code).then(() => { btn.textContent = 'Copied'; }));
+    const pre = document.createElement('pre');
+    pre.textContent = code;
+    wrap.append(btn, pre);
+    return wrap;
+  }
+
+  function showCard(c) {
+    const art = document.createElement('article');
+    art.className = 'section vc-card';
+    const top = document.createElement('div');
+    top.className = 'vc-card-head';
+    const title = document.createElement('b');
+    title.textContent = (c.id || '') + (c.title ? ' — ' + c.title : '');
+    const meta = document.createElement('span');
+    meta.className = 'vc-badge';
+    meta.textContent = [c.source || c.src, c.rating ? 'rating ' + c.rating : c.difficulty, (c.patterns || []).join(', ')].filter(Boolean).join(' · ');
+    top.append(title, meta);
+    if (c.url) {
+      const a = document.createElement('a');
+      a.href = c.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = 'Open link';
+      top.append(a);
+    }
+    art.append(top);
+    [['Statement', c.statement], ['Brief', c.brief], ['Key idea', c.key_idea], ['Steps', c.steps], ['Complexity', c.complexity], ['Notes', c.notes]]
+      .forEach(([lbl, val]) => {
+        if (!val) return;
+        const det = document.createElement('details');
+        det.open = (c.focus === 'all' || c.focus === lbl.toLowerCase() || lbl === 'Key idea');
+        const sum = document.createElement('summary'); sum.textContent = lbl;
+        const p = document.createElement('p'); p.className = 'y-pl'; p.textContent = String(val);
+        det.append(sum, p); art.append(det);
+      });
+    if (c.cpp) {
+      const det = document.createElement('details');
+      det.open = c.focus === 'cpp';
+      const sum = document.createElement('summary'); sum.textContent = 'C++ Solution';
+      det.append(sum, codeBlock(c.cpp));
+      art.append(det);
+    }
+    cardsEl.prepend(art);
+  }
+
+  function showNeon(m) {
+    const art = document.createElement('article');
+    art.className = 'section vc-card vc-neon';
+    const h = document.createElement('div');
+    h.className = 'vc-card-head';
+    const b = document.createElement('b'); b.textContent = 'Gemini Deep Review';
+    const sp = document.createElement('span'); sp.className = 'vc-badge'; sp.textContent = (m.question || '').slice(0, 120);
+    h.append(b, sp);
+    art.append(h);
+    String(m.text || '').split(/```[a-zA-Z+]*\n?/).forEach((part, i) => {
+      if (!part.trim()) return;
+      if (i % 2) art.append(codeBlock(part.replace(/\n$/, '')));
+      else { const p = document.createElement('p'); p.className = 'y-pl'; p.textContent = part.trim(); art.append(p); }
+    });
+    cardsEl.prepend(art);
+  }
+
+  window.openVoiceCoach = function (problemId) {
+    const btn = document.querySelector('nav.tabs button[data-tab="vcoach"]');
+    if (btn) btn.click();
+    if (problemId) loadProblem(problemId);
+  };
+
+  const openBtn = g('vc-open-btn');
+  if (openBtn) openBtn.addEventListener('click', () => window.openVoiceCoach());
+})();
+
 </script>
 </body>
 </html>
