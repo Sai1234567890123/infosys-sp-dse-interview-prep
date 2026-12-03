@@ -8,10 +8,19 @@ Writes OUT_DIR/index.html (BASE plus the tab; re-running replaces an earlier cop
 """
 import collections, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-_a = sys.argv; sys.argv = [_a[0]]
+_a = sys.argv; sys.argv = [_a[0], os.environ['INFOSYS_DATA_DIR']] if os.environ.get('INFOSYS_DATA_DIR') else [_a[0]]
 sys.path.insert(0, os.path.join(HERE, '..', 'scripts'))
 import score_kumar_k as S  # noqa: E402
 sys.argv = _a
+
+def txt(v):
+    if v is None:
+        return ''
+    if isinstance(v, list):
+        return '\n'.join(str(x) for x in v if x is not None)
+    if isinstance(v, dict):
+        return json.dumps(v, ensure_ascii=False)
+    return str(v)
 
 base, out_dir, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 seen = {}
@@ -31,12 +40,12 @@ for r in seen.values():
         rating = None
     m, near, pred = S.score(set(p for p in pats if p in VALID_P) or set(pats), set(topics), rating or 1500)
     tests = [t for t in (r.get('tests') or []) if len(t.get('input', '')) + len(t.get('output', '')) < 600][:2]
-    items.append(dict(id=r['id'], src=r.get('src', ''), title=r.get('title', ''), url=r.get('url', ''), rating=rating,
-                      difficulty=r.get('difficulty', ''), patterns=pats, topics=topics, brief=r.get('brief', ''),
-                      statement=r.get('statement', ''), key_idea=r.get('key_idea', ''), steps=r.get('steps', ''),
-                      complexity=r.get('complexity', ''), dry_run=r.get('dry_run', ''), cpp=r.get('cpp', ''),
-                      notes=r.get('notes', ''), tests=tests, match_pct=m, prediction_index=pred,
-                      nearest_infosys_question=near))
+    items.append(dict(id=r['id'], src=r.get('src', ''), title=txt(r.get('title', '')), url=txt(r.get('url', '')), rating=rating,
+                      difficulty=txt(r.get('difficulty', '')), patterns=pats, topics=topics, brief=txt(r.get('brief', '')),
+                      statement=txt(r.get('statement', '')), key_idea=txt(r.get('key_idea', '')), steps=txt(r.get('steps', '')),
+                      complexity=txt(r.get('complexity', '')), dry_run=txt(r.get('dry_run', '')), cpp=txt(r.get('cpp', '')),
+                      notes=txt(r.get('notes', '')), tests=tests, match_pct=m, prediction_index=pred,
+                      nearest_infosys_question=txt(near)))
 items.sort(key=lambda x: (-x['prediction_index'], -x['match_pct']))
 tc = collections.Counter(t.strip() for q in S.inf for t in q['all_topics'].split(',') if t.strip())
 tc.pop('SQL', None); tc.pop('Other', None)
@@ -46,8 +55,23 @@ src = collections.Counter(r['src'] for r in items)
 status = ('%d problems solved and tested in Google Cloud (%d Codeforces, %d LeetCode), every one matched to the '
           'Infosys questions. Sorted by prediction index, highest first.' % (len(items), src['cf'], src['lc']))
 os.makedirs(out_dir, exist_ok=True)
+# Split the items so no published file is over ~6 MB (the artifact limit is 16 MB per file).
+for old in os.listdir(out_dir):
+    if re.fullmatch(r'cloud_db(_\d+)?\.json', old):
+        os.remove(os.path.join(out_dir, old))
+parts, cur, size = [], [], 0
+for it in items:
+    n = len(json.dumps(it, ensure_ascii=False))
+    if cur and size + n > 6_000_000:
+        parts.append(cur); cur, size = [], 0
+    cur.append(it); size += n
+if cur: parts.append(cur)
+names = ['cloud_db_%d.json' % (i + 1) for i in range(len(parts))]
+for nm, part in zip(names, parts):
+    with open(os.path.join(out_dir, nm), 'w', encoding='utf-8') as f:
+        json.dump(part, f, ensure_ascii=False, separators=(',', ':'))
 with open(os.path.join(out_dir, 'cloud_db.json'), 'w', encoding='utf-8') as f:
-    json.dump(dict(items=items, topics=topics, status=status), f, ensure_ascii=False, separators=(',', ':'))
+    json.dump(dict(parts=names, topics=topics, status=status), f, ensure_ascii=False, separators=(',', ':'))
 
 html = open(base, encoding='utf-8').read()
 html = re.sub(r'<style id="cdb-css">.*?</style>\n', '', html, flags=re.S)
@@ -80,6 +104,21 @@ SECTION = """  <section id="tab-cdb" class="hidden">
   </section>
 
 """
+html = re.sub(r'    <div class="section" id="voice-coach-info">.*?</div>\n', '', html, flags=re.S)
+VOICE = """    <div class="section" id="voice-coach-info">
+      <h2>Voice coach (new)</h2>
+      <ul>
+        <li>A live voice tutor that runs in your Google Cloud. You talk, it answers, quizzes you on patterns and reviews your C++. It knows every problem in this guide (8,851 including the cloud ones).</li>
+        <li><b>Open it:</b> in Google Cloud Shell run <code>gcloud run services proxy voice-coach --region asia-south1 --port 8080</code>, then Web preview, port 8080. Your organisation blocks public links, so this private route is the one that works.</li>
+        <li>Type your passcode, press <b>Check models</b>, then <b>Start talking</b> and allow the microphone.</li>
+        <li>Try: "Quiz me on a DP problem rated 1600", "Explain the key idea of CF 1101C", "Review my code".</li>
+        <li>Update it after new problems: <code>cd ~/infosys-sp-dse-interview-prep && git checkout voice-coach && git pull && cd voice-coach && bash deploy.sh project-12cc4aa5-86b0-4f15-be6</code></li>
+      </ul>
+    </div>
+"""
+a = '    <div class="section">\n      <h2>How to use this guide</h2>'
+assert html.count(a) == 1
+html = html.replace(a, VOICE + a)
 BTN = '\n    <button role="tab" data-tab="cdb" aria-selected="false">Cloud DB (new)</button>'
 anchor = '<button role="tab" data-tab="pb" aria-selected="false">Exam playbook (new)</button>'
 assert html.count(anchor) == 1
@@ -89,6 +128,6 @@ i = html.find('  <section id="tab-inf" class="hidden">'); assert i > 0; html = h
 js = open(os.path.join(HERE, 'cloud_tab.js'), encoding='utf-8').read()
 i = html.rfind('</body>'); html = html[:i] + '<script id="cdb-js">\n' + js + '</script>\n' + html[i:]
 open(os.path.join(out_dir, 'index.html'), 'w', encoding='utf-8').write(html)
-print(len(items), 'problems', dict(src), 'index.html', len(html), 'cloud_db.json',
-      os.path.getsize(os.path.join(out_dir, 'cloud_db.json')))
+print(len(items), 'problems', dict(src), 'index.html', len(html), 'data files', names,
+      [os.path.getsize(os.path.join(out_dir, n)) for n in names])
 print('match>=80%:', sum(r['match_pct'] >= 80 for r in items), ' >=90%:', sum(r['match_pct'] >= 90 for r in items))

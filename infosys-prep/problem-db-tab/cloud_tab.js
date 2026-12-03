@@ -9,7 +9,8 @@
   const st = {q: '', topic: '', pat: '', src: '', rat: '', min: 0, sort: 'pred'};
   function listOrPara(parent, text) {
     if (!text) return;
-    const lines = text.split('\n').filter(s => s.trim());
+    if (Array.isArray(text)) text = text.join('\n');
+    const lines = String(text).split('\n').filter(s => s.trim());
     if (lines.length > 1 && /^\s*\d+[.)]/.test(lines[0])) {
       const ol = el('ol'); lines.forEach(l => ol.append(el('li', '', l.replace(/^\s*\d+[.)]\s*/, '')))); parent.append(ol);
     } else { parent.append(el('p', '', text)); }
@@ -34,11 +35,12 @@
     if (D || loading) return;
     loading = true;
     $('cdb-status').textContent = 'Loading the cloud problems…';
-    fetch('cloud_db.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
-      D = d; R = d.items; setup();
-    }).catch(() => {
+    const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    get('cloud_db.json').then(d => Promise.all((d.parts || []).map(get)).then(ps => {
+      D = d; R = d.items || [].concat(...ps); setup();
+    })).catch(() => {
       loading = false;
-      $('cdb-status').textContent = 'Could not load cloud_db.json. It must sit in the same folder as this page, and the page must be opened from the published link (a browser blocks loading it from a file on disk).';
+      $('cdb-status').textContent = 'Could not load the cloud_db files. They must sit in the same folder as this page, and the page must be opened from the published link (a browser blocks loading it from a file on disk).';
     });
   }
   function setup() {
