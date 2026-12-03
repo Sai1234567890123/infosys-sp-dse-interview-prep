@@ -1,0 +1,14 @@
+[
+ {"name":"id","type":"STRING","mode":"REQUIRED"}, {"name":"src","type":"STRING"}, {"name":"title","type":"STRING"},
+ {"name":"url","type":"STRING"}, {"name":"rating","type":"INT64"}, {"name":"rating_src","type":"STRING"},
+ {"name":"difficulty","type":"STRING"}, {"name":"tier","type":"STRING"}, {"name":"solved","type":"INT64"},
+ {"name":"tags","type":"STRING","mode":"REPEATED"}, {"name":"patterns","type":"STRING","mode":"REPEATED"},
+ {"name":"topics","type":"STRING","mode":"REPEATED"}, {"name":"brief","type":"STRING"},
+ {"name":"statement","type":"STRING"}, {"name":"key_idea","type":"STRING"}, {"name":"steps","type":"STRING"},
+ {"name":"complexity","type":"STRING"}, {"name":"dry_run","type":"STRING"}, {"name":"notes","type":"STRING"},
+ {"name":"cpp","type":"STRING"}, {"name":"driver_cpp","type":"STRING"}, {"name":"brute_cpp","type":"STRING"},
+ {"name":"gen_cpp","type":"STRING"}, {"name":"checker_cpp","type":"STRING"}, {"name":"tests","type":"STRING"},
+ {"name":"status","type":"STRING"}, {"name":"tested","type":"STRING"}, {"name":"attempts","type":"INT64"},
+ {"name":"usd","type":"FLOAT64"}, {"name":"model","type":"STRING"}, {"name":"origin","type":"STRING"},
+ {"name":"error","type":"STRING"}, {"name":"updated","type":"STRING"}
+]
