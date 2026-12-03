@@ -245,7 +245,13 @@ def main():
             continue
         for k, v in d.items():
             if isinstance(v, list):
-                old[k] = list(dict.fromkeys((old.get(k) or []) + v))
+                merged, seen_x = [], set()
+                for x in (old.get(k) or []) + v:
+                    key = (1, json.dumps(x, sort_keys=True)) if isinstance(x, (dict, list)) else (0, x)
+                    if key not in seen_x:
+                        seen_x.add(key)
+                        merged.append(x)
+                old[k] = merged
             elif not old.get(k):
                 old[k] = v
         if d['src'] != old['src']:
