@@ -46,8 +46,23 @@ src = collections.Counter(r['src'] for r in items)
 status = ('%d problems solved and tested in Google Cloud (%d Codeforces, %d LeetCode), every one matched to the '
           'Infosys questions. Sorted by prediction index, highest first.' % (len(items), src['cf'], src['lc']))
 os.makedirs(out_dir, exist_ok=True)
+# Split the items so no published file is over ~6 MB (the artifact limit is 16 MB per file).
+for old in os.listdir(out_dir):
+    if re.fullmatch(r'cloud_db(_\d+)?\.json', old):
+        os.remove(os.path.join(out_dir, old))
+parts, cur, size = [], [], 0
+for it in items:
+    n = len(json.dumps(it, ensure_ascii=False))
+    if cur and size + n > 6_000_000:
+        parts.append(cur); cur, size = [], 0
+    cur.append(it); size += n
+if cur: parts.append(cur)
+names = ['cloud_db_%d.json' % (i + 1) for i in range(len(parts))]
+for nm, part in zip(names, parts):
+    with open(os.path.join(out_dir, nm), 'w', encoding='utf-8') as f:
+        json.dump(part, f, ensure_ascii=False, separators=(',', ':'))
 with open(os.path.join(out_dir, 'cloud_db.json'), 'w', encoding='utf-8') as f:
-    json.dump(dict(items=items, topics=topics, status=status), f, ensure_ascii=False, separators=(',', ':'))
+    json.dump(dict(parts=names, topics=topics, status=status), f, ensure_ascii=False, separators=(',', ':'))
 
 html = open(base, encoding='utf-8').read()
 html = re.sub(r'<style id="cdb-css">.*?</style>\n', '', html, flags=re.S)
@@ -80,6 +95,21 @@ SECTION = """  <section id="tab-cdb" class="hidden">
   </section>
 
 """
+html = re.sub(r'    <div class="section" id="voice-coach-info">.*?</div>\n', '', html, flags=re.S)
+VOICE = """    <div class="section" id="voice-coach-info">
+      <h2>Voice coach (new)</h2>
+      <ul>
+        <li>A live voice tutor that runs in your Google Cloud. You talk, it answers, quizzes you on patterns and reviews your C++. It knows every problem in this guide (8,851 including the cloud ones).</li>
+        <li><b>Open it:</b> in Google Cloud Shell run <code>gcloud run services proxy voice-coach --region asia-south1 --port 8080</code>, then Web preview, port 8080. Your organisation blocks public links, so this private route is the one that works.</li>
+        <li>Type your passcode, press <b>Check models</b>, then <b>Start talking</b> and allow the microphone.</li>
+        <li>Try: "Quiz me on a DP problem rated 1600", "Explain the key idea of CF 1101C", "Review my code".</li>
+        <li>Update it after new problems: <code>cd ~/infosys-sp-dse-interview-prep && git checkout voice-coach && git pull && cd voice-coach && bash deploy.sh project-12cc4aa5-86b0-4f15-be6</code></li>
+      </ul>
+    </div>
+"""
+a = '    <div class="section">\n      <h2>How to use this guide</h2>'
+assert html.count(a) == 1
+html = html.replace(a, VOICE + a)
 BTN = '\n    <button role="tab" data-tab="cdb" aria-selected="false">Cloud DB (new)</button>'
 anchor = '<button role="tab" data-tab="pb" aria-selected="false">Exam playbook (new)</button>'
 assert html.count(anchor) == 1
@@ -89,6 +119,6 @@ i = html.find('  <section id="tab-inf" class="hidden">'); assert i > 0; html = h
 js = open(os.path.join(HERE, 'cloud_tab.js'), encoding='utf-8').read()
 i = html.rfind('</body>'); html = html[:i] + '<script id="cdb-js">\n' + js + '</script>\n' + html[i:]
 open(os.path.join(out_dir, 'index.html'), 'w', encoding='utf-8').write(html)
-print(len(items), 'problems', dict(src), 'index.html', len(html), 'cloud_db.json',
-      os.path.getsize(os.path.join(out_dir, 'cloud_db.json')))
+print(len(items), 'problems', dict(src), 'index.html', len(html), 'data files', names,
+      [os.path.getsize(os.path.join(out_dir, n)) for n in names])
 print('match>=80%:', sum(r['match_pct'] >= 80 for r in items), ' >=90%:', sum(r['match_pct'] >= 90 for r in items))

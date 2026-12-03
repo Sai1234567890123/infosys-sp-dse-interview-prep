@@ -168,6 +168,16 @@ footer{color:var(--muted);font-size:13px;text-align:center;padding:24px 16px 40p
 
   <section id="tab-start">
     <div class="cards" id="stats"></div>
+    <div class="section" id="voice-coach-info">
+      <h2>Voice coach (new)</h2>
+      <ul>
+        <li>A live voice tutor that runs in your Google Cloud. You talk, it answers, quizzes you on patterns and reviews your C++. It knows every problem in this guide (8,851 including the cloud ones).</li>
+        <li><b>Open it:</b> in Google Cloud Shell run <code>gcloud run services proxy voice-coach --region asia-south1 --port 8080</code>, then Web preview, port 8080. Your organisation blocks public links, so this private route is the one that works.</li>
+        <li>Type your passcode, press <b>Check models</b>, then <b>Start talking</b> and allow the microphone.</li>
+        <li>Try: "Quiz me on a DP problem rated 1600", "Explain the key idea of CF 1101C", "Review my code".</li>
+        <li>Update it after new problems: <code>cd ~/infosys-sp-dse-interview-prep && git checkout voice-coach && git pull && cd voice-coach && bash deploy.sh project-12cc4aa5-86b0-4f15-be6</code></li>
+      </ul>
+    </div>
     <div class="section">
       <h2>How to use this guide</h2>
       <ul>
@@ -1878,11 +1888,12 @@ document.querySelectorAll('nav.tabs button').forEach(b => b.addEventListener('cl
     if (D || loading) return;
     loading = true;
     $('cdb-status').textContent = 'Loading the cloud problems…';
-    fetch('cloud_db.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(d => {
-      D = d; R = d.items; setup();
-    }).catch(() => {
+    const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); });
+    get('cloud_db.json').then(d => Promise.all((d.parts || []).map(get)).then(ps => {
+      D = d; R = d.items || [].concat(...ps); setup();
+    })).catch(() => {
       loading = false;
-      $('cdb-status').textContent = 'Could not load cloud_db.json. It must sit in the same folder as this page, and the page must be opened from the published link (a browser blocks loading it from a file on disk).';
+      $('cdb-status').textContent = 'Could not load the cloud_db files. They must sit in the same folder as this page, and the page must be opened from the published link (a browser blocks loading it from a file on disk).';
     });
   }
   function setup() {
