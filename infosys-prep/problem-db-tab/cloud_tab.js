@@ -9,7 +9,8 @@
   const st = {q: '', topic: '', pat: '', src: '', rat: '', min: 0, sort: 'pred'};
   function listOrPara(parent, text) {
     if (!text) return;
-    const lines = text.split('\n').filter(s => s.trim());
+    if (Array.isArray(text)) text = text.join('\n');
+    const lines = String(text).split('\n').filter(s => s.trim());
     if (lines.length > 1 && /^\s*\d+[.)]/.test(lines[0])) {
       const ol = el('ol'); lines.forEach(l => ol.append(el('li', '', l.replace(/^\s*\d+[.)]\s*/, '')))); parent.append(ol);
     } else { parent.append(el('p', '', text)); }

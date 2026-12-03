@@ -8,10 +8,19 @@ Writes OUT_DIR/index.html (BASE plus the tab; re-running replaces an earlier cop
 """
 import collections, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-_a = sys.argv; sys.argv = [_a[0]]
+_a = sys.argv; sys.argv = [_a[0], os.environ['INFOSYS_DATA_DIR']] if os.environ.get('INFOSYS_DATA_DIR') else [_a[0]]
 sys.path.insert(0, os.path.join(HERE, '..', 'scripts'))
 import score_kumar_k as S  # noqa: E402
 sys.argv = _a
+
+def txt(v):
+    if v is None:
+        return ''
+    if isinstance(v, list):
+        return '\n'.join(str(x) for x in v if x is not None)
+    if isinstance(v, dict):
+        return json.dumps(v, ensure_ascii=False)
+    return str(v)
 
 base, out_dir, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 seen = {}
@@ -31,12 +40,12 @@ for r in seen.values():
         rating = None
     m, near, pred = S.score(set(p for p in pats if p in VALID_P) or set(pats), set(topics), rating or 1500)
     tests = [t for t in (r.get('tests') or []) if len(t.get('input', '')) + len(t.get('output', '')) < 600][:2]
-    items.append(dict(id=r['id'], src=r.get('src', ''), title=r.get('title', ''), url=r.get('url', ''), rating=rating,
-                      difficulty=r.get('difficulty', ''), patterns=pats, topics=topics, brief=r.get('brief', ''),
-                      statement=r.get('statement', ''), key_idea=r.get('key_idea', ''), steps=r.get('steps', ''),
-                      complexity=r.get('complexity', ''), dry_run=r.get('dry_run', ''), cpp=r.get('cpp', ''),
-                      notes=r.get('notes', ''), tests=tests, match_pct=m, prediction_index=pred,
-                      nearest_infosys_question=near))
+    items.append(dict(id=r['id'], src=r.get('src', ''), title=txt(r.get('title', '')), url=txt(r.get('url', '')), rating=rating,
+                      difficulty=txt(r.get('difficulty', '')), patterns=pats, topics=topics, brief=txt(r.get('brief', '')),
+                      statement=txt(r.get('statement', '')), key_idea=txt(r.get('key_idea', '')), steps=txt(r.get('steps', '')),
+                      complexity=txt(r.get('complexity', '')), dry_run=txt(r.get('dry_run', '')), cpp=txt(r.get('cpp', '')),
+                      notes=txt(r.get('notes', '')), tests=tests, match_pct=m, prediction_index=pred,
+                      nearest_infosys_question=txt(near)))
 items.sort(key=lambda x: (-x['prediction_index'], -x['match_pct']))
 tc = collections.Counter(t.strip() for q in S.inf for t in q['all_topics'].split(',') if t.strip())
 tc.pop('SQL', None); tc.pop('Other', None)
