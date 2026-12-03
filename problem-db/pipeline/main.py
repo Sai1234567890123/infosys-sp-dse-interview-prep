@@ -248,12 +248,21 @@ def export():
             seen[r['id']] = r
     rows = sorted(seen.values(), key=lambda r: (r.get('src', ''), r['id']))
     bq = []
+    str_cols = BQ_COLS - {'tags', 'patterns', 'topics', 'rating', 'solved', 'attempts', 'usd', 'tests'}
     for r in rows:
         b = dict(r)
         b['tests'] = json.dumps(r.get('tests') or [])
         for k in ('tags', 'patterns', 'topics'):
             v = b.get(k) or []
             b[k] = [str(x) for x in v] if isinstance(v, list) else [str(v)]
+        for k in str_cols:
+            v = b.get(k)
+            if isinstance(v, list):
+                b[k] = '\n'.join(str(x) for x in v if x is not None)
+            elif isinstance(v, dict):
+                b[k] = json.dumps(v, ensure_ascii=False)
+            elif v is not None and not isinstance(v, str):
+                b[k] = str(v)
         if b.get('rating') not in (None, ''):
             try:
                 b['rating'] = int(float(b['rating']))
