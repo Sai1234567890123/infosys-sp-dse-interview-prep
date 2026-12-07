@@ -224,7 +224,7 @@ async def ask_neon(question, code=None, problem_id=None):
     return r.text or ''
 
 
-def live_config(model, mode, speed, handle):
+def live_config(model, mode, speed, handle, lang='en'):
     from google.genai import types
     tools = [dict(t) for t in TOOLS]
     for t in tools:
@@ -232,7 +232,7 @@ def live_config(model, mode, speed, handle):
             t['behavior'] = 'NON_BLOCKING'  # keep talking while Neon thinks
     return types.LiveConnectConfig(
         response_modalities=['AUDIO'],
-        system_instruction=system_prompt(mode, speed, kb),
+        system_instruction=system_prompt(mode, speed, kb, lang),
         tools=[{'function_declarations': tools}],
         speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
             prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE))),
@@ -261,14 +261,15 @@ async def ws_endpoint(ws: WebSocket):
     handle = start.get('resume') or None
     focus = start.get('focus')
     model = start.get('model') if start.get('model') in MODELS else MODEL
-    log.info('session start mode=%s speed=%s resume=%s', mode, speed, bool(handle))
+    lang = start.get('lang') if start.get('lang') in ('en', 'te', 'te-en') else 'en'
+    log.info('session start mode=%s speed=%s lang=%s resume=%s', mode, speed, lang, bool(handle))
     if MOCK:
         from mock_live import run_mock
         await run_mock(ws, run_tool, focus)
         return
     try:
         client = make_client(LOCATION)
-        async with client.aio.live.connect(model=model, config=live_config(model, mode, speed, handle)) as session:
+        async with client.aio.live.connect(model=model, config=live_config(model, mode, speed, handle, lang)) as session:
             await ws.send_json({'type': 'ready', 'model': model, 'neon': NEON})
             if focus and kb.get(focus) and not handle:
                 d = kb.get(focus)

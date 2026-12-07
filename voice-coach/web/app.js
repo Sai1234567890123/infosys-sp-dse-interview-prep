@@ -14,6 +14,8 @@
   // ---------- setup
   $('#pass').value = store.get('pass', '');
   $('#mode').value = store.get('mode', 'coach');
+  $('#lang').value = store.get('lang', 'en') || 'en';
+  $('#lang').addEventListener('change', () => { store.set('lang', $('#lang').value); if (wantLive) restart(); });
   $('#pass').addEventListener('change', () => store.set('pass', $('#pass').value));
   $('#mode').addEventListener('change', () => { store.set('mode', $('#mode').value); if (wantLive) restart(); });
   document.querySelectorAll('.speed button').forEach((b) => {
@@ -126,7 +128,7 @@
     ws.binaryType = 'arraybuffer';
     status('Connecting…');
     ws.onopen = () => ws.send(JSON.stringify({
-      passcode: $('#pass').value, mode: $('#mode').value, speed: String(speed),
+      passcode: $('#pass').value, mode: $('#mode').value, lang: $('#lang').value, speed: String(speed),
       model: $('#model').value, resume: resumeHandle, focus: focusId,
     }));
     ws.onmessage = (e) => {

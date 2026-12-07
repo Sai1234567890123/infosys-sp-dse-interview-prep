@@ -71,6 +71,13 @@ SECTION = """  <section id="tab-vcoach" class="hidden">
             <option value="quiz">Rapid quiz</option>
           </select>
         </label>
+        <label>Language
+          <select id="vc-lang">
+            <option value="en">English</option>
+            <option value="te">Telugu (తెలుగు)</option>
+            <option value="te-en">Telugu + English mix</option>
+          </select>
+        </label>
         <span>Speed:
           <button type="button" class="vc-spd" data-speed="1">1x</button>
           <button type="button" class="vc-spd" data-speed="1.5">1.5x</button>

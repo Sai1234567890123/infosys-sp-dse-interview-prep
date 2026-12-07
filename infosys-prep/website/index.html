@@ -803,6 +803,13 @@ vector&lt;ll&gt; sumOfDistances(int n, const vector&lt;vector&lt;int&gt;&gt;&amp
             <option value="quiz">Rapid quiz</option>
           </select>
         </label>
+        <label>Language
+          <select id="vc-lang">
+            <option value="en">English</option>
+            <option value="te">Telugu (తెలుగు)</option>
+            <option value="te-en">Telugu + English mix</option>
+          </select>
+        </label>
         <span>Speed:
           <button type="button" class="vc-spd" data-speed="1">1x</button>
           <button type="button" class="vc-spd" data-speed="1.5">1.5x</button>
@@ -2197,6 +2204,14 @@ const VC_WORKLETS = "// AudioWorklet processors: microphone capture (to 16 kHz P
   const hostInput = g('vc-host');
   const passInput = g('vc-pass');
   const modeSel = g('vc-mode');
+  const langSel = g('vc-lang');
+  if (langSel) {
+    langSel.value = store.get('lang', 'en') || 'en';
+    langSel.addEventListener('change', () => {
+      store.set('lang', langSel.value);
+      if (wantLive) appendLine('sys', 'Language changed. Press Stop, then Start talking again to use it.');
+    });
+  }
   const statusEl = g('vc-status');
   const kbBadge = g('vc-kb-badge');
   const talkBtn = g('vc-talk');
@@ -2391,6 +2406,7 @@ const VC_WORKLETS = "// AudioWorklet processors: microphone capture (to 16 kHz P
       ws.send(JSON.stringify({
         passcode: passInput.value,
         mode: modeSel.value,
+        lang: langSel ? langSel.value : 'en',
         speed: String(speed),
         resume: resumeHandle,
         focus: pendingFocus,
