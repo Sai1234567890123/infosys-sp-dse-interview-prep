@@ -25,18 +25,24 @@ shows the notes and tested C++ on screen.
 
 ## Interview practice (follows Harkirat Singh's AI interviewer video)
 
-**From my resume**
-1. Drop your resume (PDF, or paste the text). It is stored in the private bucket (`resumes/`) and its text is extracted on the server.
-2. Pick one of three:
-   - **Roast my resume**: Neon gives a score and witty but useful roasts, each with a fix.
-   - **Improve my resume**: line-by-line suggestions you can tick or untick, then export as PDF (print), Markdown or text.
-     Neon never invents numbers; it leaves `[placeholders]` for you to fill.
-   - **AI interview on my resume**: Neon plans 5 to 8 questions about your own projects (follow-ups and what a strong answer covers).
-3. **Pre-check**: microphone level, a speaker test sound and an optional camera self-view (the video never leaves your device).
-4. **Live interview** with Gemini 3.8 Live. The server hands out questions one at a time (`next_question`), so the
-   interviewer can't get stuck or skip ahead. **Done answering** and **Next question** buttons are there if it ever waits.
-5. **Feedback**: Neon grades the whole transcript (depth on own projects, fundamentals, trade-offs, ownership, communication),
-   with a "stronger answer" for each question.
+**From my resume** (the Honu flow)
+1. Drop your resume: PDF or DOCX up to 5 MB, or paste the text. Only the extracted text is kept (private bucket, `resumes/`);
+   the file itself is not stored. Old .doc and password-protected PDFs get a message on how to fix them.
+2. Pick one of three. While Neon works, the loading screen shows real words from your resume.
+   - **Roast**: 1 to 5 critiques, each tied to a numbered line of your resume (the line is quoted), in three tones
+     (Mild, Spicy, Scorched), a verdict, a fix each, and what is good. Bad model output is checked and retried once.
+   - **Improve**: up to 6 rewrites. Each one replaces an exact, unique piece of your original text, and none overlap,
+     so any can be accepted alone. Accept, Skip and Undo; your choices and layout survive a refresh. The preview sits
+     beside the list (stacked on phones) and highlights the edit you click. Export as PDF in Modern, Classic or Compact,
+     or as text. Neon never invents numbers; it leaves `[placeholders]`.
+   - **AI interview**: pick the style (Friendly, Realistic, Tough) and length (15 min = 5 questions, 30 = 8, 45 = 12).
+     Each question quotes the resume line it is about (checked against your resume) and never touches protected traits.
+3. **Pre-check**: microphone picker and level meter, a speaker test sound, an optional local camera.
+4. **Live interview**: LiveKit interviewer (below) or Gemini Live. With LiveKit you see the question, the resume quote
+   and live captions, with Finish answer, Repeat question and Mute. Ending with an unsaved answer asks whether to save it.
+5. **Feedback**: score out of 100 with clarity, ownership and evidence, strengths, improvements and next steps,
+   per-question notes and the transcript. **Print or save PDF**. If grading fails, your saved answers still show,
+   with **Retry feedback**.
 
 **Infosys DSA questions**: the same setup → check → live → report flow, with 1 to 3 questions from the 2026 papers and our database,
 C++ in the code box and a rubric for understanding, approach, complexity, edge cases, coding and communication.

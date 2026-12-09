@@ -216,7 +216,8 @@ async def create_interview(request: Request, x_passcode: str | None = Header(Non
         rid = res['id']
         try:
             plan = await resumes.plan_interview(res, setup['questions'], interviews.TRACKS[setup['track']], setup['about'],
-                                                None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK)
+                                                None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK,
+                                                style=setup['style'])
         except Exception as e:
             log.exception('interview plan failed')
             raise HTTPException(502, f'Could not plan the interview: {type(e).__name__}: {e}'[:400])
@@ -241,7 +242,7 @@ def get_interview(iid: str, x_passcode: str | None = Header(None)):
     out['answers'] = rec.get('answers', [])
     # the questions' notes are only shown once the interview is over
     if out['kind'] == 'resume':
-        out['questions'] = [{'id': q['id'], 'title': q['title']} for q in rec['questions']]
+        out['questions'] = [{'id': q['id'], 'title': q['title'], 'quote': q.get('quote', '')} for q in rec['questions']]
     else:
         out['questions'] = [kb.card(kb.get(q['id'])) if rec['status'] == 'done' and kb.get(q['id']) else
                             {'id': q['id'], 'title': q['title']} for q in rec['questions']]
@@ -305,7 +306,7 @@ def _worker_rec(iid, authorization):
 def worker_plan(iid: str, authorization: str | None = Header(None)):
     rec = _worker_rec(iid, authorization)
     return {'identity': rec['identity'], 'minutes': rec['setup']['minutes'], 'lang': rec['setup'].get('lang', 'en'),
-            'questions': [{'text': q['title'], 'topic': q.get('topic', '')} for q in rec['questions']],
+            'questions': [{'text': q['title'], 'topic': q.get('topic', ''), 'quote': q.get('quote', '')} for q in rec['questions']],
             'answers': rec.get('answers', []),
             'greeting': f"Hi, I'm your interviewer. We have {len(rec['questions'])} questions about your resume. "
                         "Take your time, and say next question whenever you want to move on. Let's start. "}

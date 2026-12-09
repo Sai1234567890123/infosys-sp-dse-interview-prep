@@ -61,8 +61,8 @@
 
       <div id="resumeBox">
         <label class="drop" id="drop" tabindex="0">
-          <input type="file" id="resFile" accept="application/pdf,.pdf,.txt,text/plain" hidden>
-          <b>Drop your resume here (PDF)</b><span class="small muted">or click to choose a file · stored in your private bucket</span>
+          <input type="file" id="resFile" accept="application/pdf,.pdf,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,text/plain" hidden>
+          <b>Drop your resume here (PDF or DOCX, up to 5 MB)</b><span class="small muted">or click to choose a file · only the text is kept, in your private bucket</span>
         </label>
         <details id="resPasteWrap"><summary class="small">or paste it as text</summary>
           <textarea id="resText" rows="5" placeholder="Paste your resume text"></textarea>
@@ -85,7 +85,8 @@
           <label class="dsa-only">Level <select id="ivLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
         </div>
         <div class="row">
-          <label>Questions <select id="ivN"></select></label>
+          <label class="dsa-only">Questions <select id="ivN"></select></label>
+          <label class="res-only">Style <select id="ivStyle"><option value="friendly">Friendly</option><option value="realistic" selected>Realistic</option><option value="tough">Tough</option></select></label>
           <label>Length <select id="ivMin"><option value="15">15 min</option><option value="20">20 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
         </div>
         <label class="res-only lk-only">Voice engine <select id="ivEngine"><option value="livekit">LiveKit interviewer (Honu design: captions, Finish answer, Repeat)</option><option value="gemini">Gemini Live (talks back, follow-ups)</option></select></label>
@@ -97,7 +98,7 @@
       <div id="ivCheck" hidden>
         <b>Before you join</b>
         <div class="checks">
-          <div class="ck"><span>Microphone</span><span id="ckMic" class="small muted">say something…</span><div class="meter"><div id="ckLevel"></div></div></div>
+          <div class="ck"><span>Microphone</span><span id="ckMic" class="small muted">say something…</span><select id="ckMicSel" aria-label="Microphone"></select><div class="meter"><div id="ckLevel"></div></div></div>
           <div class="ck"><span>Speakers</span><button type="button" id="ckBeep">Play a test sound</button></div>
           <div class="ck"><span>Camera <span class="small muted">(optional, never leaves your device)</span></span><button type="button" id="ckCam">Turn camera on</button></div>
         </div>
@@ -114,9 +115,16 @@
           <button type="button" id="ivMute" hidden>Mute</button>
           <button id="ivEnd" class="primary stop" type="button">End interview and get my report</button>
         </div>
+        <div class="row endask" id="ivEndAsk" hidden>
+          <span class="small">Your current answer isn't saved yet.</span>
+          <button type="button" id="ivEndSave" class="primary">Save it, then end</button>
+          <button type="button" id="ivEndDrop">End without it</button>
+          <button type="button" id="ivEndBack">Keep going</button>
+        </div>
         <div id="lkBox" hidden>
           <div class="row"><span class="pill" id="lkState">Connecting…</span><span class="small muted" id="lkProgress"></span></div>
           <div class="lkq" id="lkQuestion"></div>
+          <blockquote class="quote" id="lkQuote" hidden></blockquote>
           <div class="lkdraft" id="lkDraft" aria-live="polite"></div>
         </div>
         <p class="muted small" id="ivLiveTip">Answer out loud.</p>

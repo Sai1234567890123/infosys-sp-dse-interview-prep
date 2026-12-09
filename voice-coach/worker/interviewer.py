@@ -118,7 +118,8 @@ class Interviewer(Agent):
     # ------------------------------------------------------------ asking
     async def ask(self, first=False, again=False):
         q = self.questions[self.index]
-        await self.emit('question', index=self.index, total=len(self.questions), text=q['text'], topic=q.get('topic', ''))
+        await self.emit('question', index=self.index, total=len(self.questions), text=q['text'], topic=q.get('topic', ''),
+                        quote=q.get('quote', ''))
         intro = self.plan.get('greeting', "Hi, I'm your interviewer. Let's get started. ") if first else ''
         lead = 'Sure, here it is again. ' if again else ''
         self.speech = self.session.say(intro + lead + q['text'], allow_interruptions=False, add_to_chat_ctx=not again)
@@ -235,7 +236,8 @@ class Interviewer(Agent):
         self._only_candidate(req)
         q = self.questions[self.index] if self.index < len(self.questions) else None
         return json.dumps({'index': self.index, 'total': len(self.questions), 'question': q and q['text'],
-                           'topic': q and q.get('topic', ''), 'draft': self.draft(), 'finished': self.finished},
+                           'topic': q and q.get('topic', ''), 'quote': q and q.get('quote', ''), 'draft': self.draft(),
+                           'finished': self.finished},
                           ensure_ascii=False)
 
     async def flush_speech(self, fallback=''):
