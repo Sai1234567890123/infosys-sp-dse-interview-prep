@@ -10,6 +10,7 @@
   let ws = null, ctxIn = null, ctxOut = null, mic = null, micNode = null, player = null, audioBusy = null;
   let speed = parseFloat(store.get('speed', '1')) || 1;
   let resumeHandle = null, wantLive = false, wsFatal = false, coachLine = null, youLine = null, focusId = null;
+  let iv = null; // the mock interview in progress: {id, minutes, n, started, notes:Set, timer}
 
   // ---------- setup
   $('#pass').value = store.get('pass', '');
@@ -129,13 +130,17 @@
     status('Connecting…');
     ws.onopen = () => ws.send(JSON.stringify({
       passcode: $('#pass').value, mode: $('#mode').value, lang: $('#lang').value, speed: String(speed),
-      model: $('#model').value, resume: resumeHandle, focus: focusId,
+      model: $('#model').value, resume: resumeHandle, focus: iv ? null : focusId, interview: iv ? iv.id : null,
     }));
     ws.onmessage = (e) => {
       if (e.data instanceof ArrayBuffer) { if (player) player.port.postMessage(e.data, [e.data]); return; }
       const m = JSON.parse(e.data);
       switch (m.type) {
-        case 'ready': wsFatal = false; status('Listening', 'live'); line('sys', `Connected to ${m.model}${m.neon ? ' with ' + m.neon + ' for deep answers' : ''}. Say hi, or ask about a problem.`); break;
+        case 'ready': wsFatal = false; status('Listening', 'live');
+          line('sys', m.interview ? `Interview connected (${m.model}). The interviewer will start; answer out loud.`
+            : `Connected to ${m.model}${m.neon ? ' with ' + m.neon + ' for deep answers' : ''}. Say hi, or ask about a problem.`);
+          if (m.interview && iv && !iv.started) startClock(); break;
+        case 'interview_over': line('sys', 'The interviewer ended the interview. Writing your report…'); setTimeout(() => iv && finishInterview(), 5000); break;
         case 'transcript':
           if (m.who === 'you') { coachLine = null; youLine = youLine || line('you', ''); youLine.textContent += m.text; }
           else { youLine = null; coachLine = coachLine || line('coach', ''); coachLine.textContent += m.text; }
@@ -164,12 +169,14 @@
       search_problems: `Searching: ${a.query || ''}`, get_problem: `Opening ${a.id || ''}`,
       show_on_screen: `Showing ${a.id || ''}`, get_playbook: `Playbook: ${a.topic || ''}`,
       ask_neon: 'Asking Gemini Neon to think it through…',
+      show_question: `Question on screen: ${a.id || ''}`, record_hint: 'Hint given', end_interview: 'Interview finished',
     })[m.name] || m.name;
   }
   function restart() { resumeHandle = null; if (ws) ws.close(); }
   function setGo(on) { const b = $('#go'); b.textContent = on ? 'Stop' : 'Start talking'; b.classList.toggle('stop', on); }
 
   $('#go').addEventListener('click', async () => {
+    if (iv) { line('err', 'An interview is running. Use "End interview" to finish it.'); return; }
     if (wantLive) { wantLive = false; setGo(false); if (ws) ws.close(); stopAudio(); status('Not connected'); return; }
     if (!$('#pass').value) { $('#pass').focus(); line('err', 'Enter the passcode first.'); return; }
     try { await startAudio(); } catch (err) { line('err', 'Microphone blocked: ' + err.message); return; }
@@ -187,7 +194,7 @@
   });
   $('#sendCode').addEventListener('click', () => {
     const c = $('#code').value.trim(); if (!c) return;
-    if (sendJSON({ type: 'code', text: c, note: $('#codeNote').value })) line('you', '(sent my code for review)');
+    if (sendJSON({ type: 'code', text: c, note: $('#codeNote').value })) line('you', iv ? '(sent my code to the interviewer)' : '(sent my code for review)');
   });
 
   $('#checkBtn').addEventListener('click', async () => {
@@ -198,6 +205,127 @@
     out.textContent = '';
     line('sys', `Model check (${d.backend}):\n` + d.results.map((x) => `${x.ok ? 'OK ' : 'NO '} ${x.model}: ${x.detail}`).join('\n'));
   });
+
+  // ---------- mock interview: setup -> live -> end -> report (Harkirat Singh's ai-interviewer flow)
+  const fmt = (sec) => `${Math.floor(sec / 60)}:${String(Math.max(0, Math.floor(sec % 60))).padStart(2, '0')}`;
+  $('#ivSetup').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!$('#pass').value) { $('#pass').focus(); $('#ivMsg').textContent = 'Enter the passcode first.'; return; }
+    if (wantLive) { wantLive = false; setGo(false); if (ws) ws.close(); }
+    $('#ivMsg').textContent = 'Picking your questions…';
+    const body = {
+      track: $('#ivTrack').value, level: $('#ivLevel').value, questions: +$('#ivN').value, minutes: +$('#ivMin').value,
+      topics: $('#ivTopics').value.split(',').map((x) => x.trim()).filter(Boolean), about: $('#ivAbout').value, lang: $('#lang').value,
+    };
+    const r = await fetch('/api/interviews', { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) { $('#ivMsg').textContent = r.status === 401 ? 'Wrong passcode.' : 'Could not start: ' + r.status; return; }
+    const d = await r.json();
+    try { await startAudio(); } catch (err) { $('#ivMsg').textContent = 'Microphone blocked: ' + err.message; return; }
+    iv = { id: d.id, minutes: d.setup.minutes, n: d.questions.length, started: 0, notes: new Set(), timer: null };
+    $('#ivMsg').textContent = '';
+    $('#ivSetup').hidden = true; $('#ivLive').hidden = false;
+    $('#ivQs').textContent = `${d.setup.track} · ${d.setup.level} · ${d.questions.length} question(s)`;
+    $('#ivClock').textContent = fmt(iv.minutes * 60);
+    $('#ivResult').replaceChildren(); $('#cards').replaceChildren(); $('#log').replaceChildren();
+    $('#code').closest('details').open = true; $('#code').value = '';
+    $('#code').closest('details').querySelector('summary').textContent = 'Code box: write your C++ here and send it to the interviewer';
+    wantLive = true; resumeHandle = null; setGo(true); $('#go').textContent = 'Interview running'; connect();
+  });
+  function startClock() {
+    iv.started = Date.now();
+    const per = (iv.minutes * 60) / iv.n;
+    iv.timer = setInterval(() => {
+      if (!iv) return;
+      const used = (Date.now() - iv.started) / 1000, left = iv.minutes * 60 - used;
+      $('#ivClock').textContent = left > 0 ? fmt(left) + ' left' : 'Time up';
+      $('#ivClock').classList.toggle('err', left < 120);
+      const note = (key, text) => { if (!iv.notes.has(key)) { iv.notes.add(key); if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'text', text })); } };
+      for (let q = 1; q < iv.n; q++) if (used >= per * q) note('q' + q, `(Time note: about ${Math.round(per / 60)} minutes have gone on question ${q}. Wrap it up and move to question ${q + 1}.)`);
+      if (left <= 120) note('2min', '(Time note: 2 minutes left in the interview. Start wrapping up.)');
+      if (left <= 0) note('end', '(Time note: time is up. Thank the candidate and call end_interview.)');
+    }, 1000);
+  }
+  async function finishInterview() {
+    if (!iv) return;
+    const id = iv.id;
+    clearInterval(iv.timer); iv = null;
+    wantLive = false; setGo(false); if (ws) ws.close(); stopAudio();
+    $('#ivLive').hidden = true; $('#ivSetup').hidden = false;
+    $('#code').closest('details').querySelector('summary').textContent = 'Paste my C++ code for review (Neon checks it)';
+    status('Writing your report…');
+    await getReport(id, true);
+    status('Not connected'); loadHistory();
+  }
+  $('#ivEnd').addEventListener('click', () => finishInterview());
+
+  async function getReport(id, end) {
+    const box = $('#ivResult');
+    box.replaceChildren(Object.assign(document.createElement('div'), { className: 'panel muted', textContent: 'Grading the whole interview… (up to a minute)' }));
+    const r = await fetch(`/api/interviews/${id}${end ? '/end' : ''}`, { method: end ? 'POST' : 'GET', headers: headers() });
+    if (!r.ok) { box.firstChild.textContent = 'Could not get the report: ' + (await r.text()).slice(0, 300); return; }
+    const d = await r.json();
+    if (d.status !== 'done') {
+      box.firstChild.replaceChildren('This interview has no report yet. ');
+      const b = Object.assign(document.createElement('button'), { className: 'link', textContent: 'Grade it now', type: 'button' });
+      b.addEventListener('click', () => getReport(id, true)); box.firstChild.appendChild(b); return;
+    }
+    renderReport(d);
+  }
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function renderReport(d) {
+    const res = d.result, box = el('article', 'panel report');
+    const when = new Date(d.created * 1000).toLocaleString();
+    box.appendChild(el('h2', null, `Interview report · ${d.setup.track} · ${d.setup.level}`));
+    box.appendChild(el('div', 'muted small', `${when} · ${d.messages.length} turns · ${d.hints} hint(s)`));
+    const sc = el('div', 'score'); sc.append(el('span', 'big', `${res.overall_score}/10`), el('span', 'verdict', res.verdict)); box.appendChild(sc);
+    box.appendChild(el('p', null, res.summary));
+    box.appendChild(el('h3', null, 'Scores'));
+    (res.rubric || []).forEach((x) => {
+      const b = el('div', 'bar'); const t = el('div', 'track'); const f = el('div', 'fill'); f.style.width = Math.max(0, Math.min(10, x.score)) * 10 + '%'; t.appendChild(f);
+      b.append(el('span', null, x.area), t, el('b', null, `${x.score}`), el('span', 'why', x.comment)); box.appendChild(b);
+    });
+    box.appendChild(el('h3', null, 'Questions'));
+    (res.questions || []).forEach((q) => {
+      const card = (d.questions || []).find((c) => c.id === q.id) || {};
+      const div = el('div', 'qres');
+      div.appendChild(el('div', null, `${q.id} ${card.title || ''}: ${q.outcome}`));
+      div.appendChild(el('div', 'small', q.comment));
+      if (q.better_approach) div.appendChild(el('div', 'small muted', 'Better approach: ' + q.better_approach));
+      if (card.key_idea || card.cpp) {
+        const b = el('button', 'link', 'Open the full solution notes'); b.type = 'button';
+        b.addEventListener('click', () => showCard(card)); div.appendChild(b);
+      }
+      box.appendChild(div);
+    });
+    const list = (title, items) => { if (!items || !items.length) return; box.appendChild(el('h3', null, title)); const ul = el('ul'); items.forEach((x) => ul.appendChild(el('li', null, x))); box.appendChild(ul); };
+    list('What went well', res.strengths); list('What to improve', res.improvements);
+    if ((res.practice_problems || []).length) {
+      box.appendChild(el('h3', null, 'Practise next'));
+      const ul = el('ul');
+      res.practice_problems.forEach((p) => { const li = el('li'); const b = el('button', 'link', `${p.id} ${p.title}`); b.type = 'button'; b.addEventListener('click', () => openProblem(p.id)); li.append(b, ` (${p.why})`); ul.appendChild(li); });
+      box.appendChild(ul);
+    }
+    const det = el('details'); det.appendChild(el('summary', null, 'Full transcript'));
+    d.messages.forEach((m) => det.appendChild(el('div', 'msg ' + (m.who === 'candidate' ? 'you' : 'coach'), `[${fmt(m.t || 0)}] ${m.text}`)));
+    (d.code || []).forEach((c) => det.appendChild(codeBlock(c.text)));
+    box.appendChild(det);
+    $('#ivResult').replaceChildren(box);
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  async function loadHistory() {
+    if (!$('#pass').value) return;
+    const r = await fetch('/api/interviews', { headers: headers() });
+    const ul = $('#ivHist'); ul.replaceChildren();
+    if (!r.ok) return;
+    const items = await r.json();
+    items.forEach((h) => {
+      const li = el('li', null, `${new Date(h.created * 1000).toLocaleDateString()} · ${h.track} ${h.level} · ${h.score != null ? h.score + '/10 ' + (h.verdict || '') : h.status.replace('_', ' ')} · ${h.questions.join(', ')}`);
+      li.addEventListener('click', () => getReport(h.id, false));
+      ul.appendChild(li);
+    });
+    if (!items.length) ul.appendChild(el('li', 'muted', 'No interviews yet.'));
+  }
+  $('#ivHistWrap').addEventListener('toggle', () => { if ($('#ivHistWrap').open) loadHistory(); });
 
   // ---------- search and cards
   function headers() { return { 'X-Passcode': $('#pass').value }; }
@@ -247,7 +375,8 @@
     });
     const f = { all: 'statement', dry_run: 'dry_run', steps: 'steps', cpp: 'cpp', statement: 'statement' }[focus || 'all'];
     show(avail.some(([k]) => k === f) ? f : (avail[0] || ['statement'])[0]);
-    el.querySelector('.coachme').addEventListener('click', () => {
+    if (c.interview) el.querySelector('.coachme').remove();
+    else el.querySelector('.coachme').addEventListener('click', () => {
       focusId = c.id;
       if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'focus', id: c.id }));
       else line('sys', `Press "Start talking" and the coach will start on ${c.id}.`);

@@ -15,8 +15,11 @@ def tone(seconds=1.2, rate=24000):
     return bytes(out)
 
 
-async def run_mock(ws, run_tool, focus):
-    await ws.send_json({'type': 'ready', 'model': 'mock'})
+async def run_mock(ws, run_tool, focus, recorder=None, kb=None):
+    await ws.send_json({'type': 'ready', 'model': 'mock', 'interview': bool(recorder)})
+    if recorder:
+        await run_mock_interview(ws, recorder, kb)
+        return
     audio_bytes = 0
     try:
         while True:
@@ -45,5 +48,49 @@ async def run_mock(ws, run_tool, focus):
             await ws.send_json({'type': 'transcript', 'who': 'coach', 'text': text})
             await ws.send_bytes(tone())
             await ws.send_json({'type': 'turn_complete'})
+    except WebSocketDisconnect:
+        return
+
+
+async def run_mock_interview(ws, rec, kb):
+    """Fake interviewer: walks through the planned questions, one per candidate reply."""
+    from interviews import public_question
+    qs = rec.rec['questions']
+    step = 0
+
+    async def say(text):
+        await ws.send_json({'type': 'transcript', 'who': 'coach', 'text': text})
+        rec.add('coach', text)
+        await ws.send_bytes(tone(0.4))
+        await ws.send_json({'type': 'turn_complete'})
+        rec.flush()
+
+    await say(f"Mock interviewer: hello! We have {len(qs)} question(s). Please introduce yourself.")
+    try:
+        while True:
+            msg = await ws.receive()
+            if msg.get('type') == 'websocket.disconnect':
+                return
+            if msg.get('bytes'):
+                continue
+            m = json.loads(msg.get('text') or '{}')
+            if m.get('type') == 'code':
+                rec.code(m.get('text', ''), m.get('note', ''))
+                await say('Mock interviewer: thanks for the code. What is its time complexity?')
+                continue
+            if m.get('type') != 'text' or not m.get('text') or m['text'].startswith('(Time'):
+                continue
+            rec.add('you', m['text'])
+            rec.flush()
+            if step < len(qs):
+                d = kb.get(qs[step]['id'])
+                await ws.send_json({'type': 'tool', 'name': 'show_question', 'args': {'id': d['id']}})
+                await ws.send_json({'type': 'cards', 'items': [public_question(d)]})
+                await say(f"Mock interviewer: question {step + 1}, {d.get('title', '')}. What is your approach?")
+                step += 1
+            else:
+                await say('Mock interviewer: that is all, thank you!')
+                await ws.send_json({'type': 'tool', 'name': 'end_interview', 'args': {}})
+                await ws.send_json({'type': 'interview_over', 'reason': 'done'})
     except WebSocketDisconnect:
         return

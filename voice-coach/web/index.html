@@ -52,6 +52,29 @@
       <p class="muted small">Use headphones so the coach doesn't hear itself. You can interrupt it any time by talking.</p>
     </div>
 
+    <div class="panel interview" id="ivPanel">
+      <div class="row ivhead"><b>Mock interview</b><span class="muted small">Set up → live interview → end → scored report</span></div>
+      <form id="ivSetup">
+        <div class="row">
+          <label>Role <select id="ivTrack"><option value="SP">Specialist Programmer (SP)</option><option value="DSE">Digital Specialist Engineer (DSE)</option></select></label>
+          <label>Level <select id="ivLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
+        </div>
+        <div class="row">
+          <label>Questions <select id="ivN"><option>1</option><option selected>2</option><option>3</option></select></label>
+          <label>Length <select id="ivMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
+        </div>
+        <label>Topics (optional, comma separated) <input id="ivTopics" placeholder="e.g. DP, greedy, binary search"></label>
+        <label>About you (optional: projects, skills, resume summary) <textarea id="ivAbout" rows="3" placeholder="The interviewer asks one question about this at the start"></textarea></label>
+        <div class="row"><button class="primary" id="ivStart">Start interview</button><span id="ivMsg" class="small muted"></span></div>
+      </form>
+      <div id="ivLive" hidden>
+        <div class="row"><span class="pill live" id="ivClock">--:--</span><span id="ivQs" class="small"></span></div>
+        <div class="row"><button id="ivEnd" class="primary stop" type="button">End interview and get my report</button></div>
+        <p class="muted small">Answer out loud. Send code with the code box below; the interviewer reads it.</p>
+      </div>
+      <details id="ivHistWrap"><summary>Past interviews</summary><ul id="ivHist" class="ivhist"></ul></details>
+    </div>
+
     <div class="panel transcript" id="log" aria-live="polite"></div>
 
     <form id="ask" class="panel askbar">
@@ -74,6 +97,7 @@
       </form>
       <ul id="results"></ul>
     </div>
+    <div id="ivResult"></div>
     <div id="cards"></div>
   </section>
 </main>

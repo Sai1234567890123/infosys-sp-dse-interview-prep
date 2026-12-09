@@ -23,6 +23,23 @@ shows the notes and tested C++ on screen.
 - Session resumption, so long sessions reconnect on their own.
 - **Check models** shows whether Neon and each voice model work with your key.
 
+## Full mock interview (Start interview panel)
+
+The flow follows the design of Harkirat Singh's open source `ai-interviewer` (code100x):
+
+1. **Setup**: pick SP or DSE, level, 1 to 3 questions, time limit, topics and a short note about you.
+   The server picks questions (2026 papers first) and saves an interview record (status `pre`).
+2. **Live call**: the voice interviewer greets you, shows only the statement, asks you to restate it,
+   probes your approach and complexity, gives at most 3 hints, and reads your C++ from the code box.
+   The server saves the transcript, code and hints as the call goes on (status `in_progress`).
+3. **End**: press End (or the interviewer ends when time is up). Neon grades the whole transcript
+   against a fixed rubric and returns a JSON report: score, verdict, per-question outcome, strengths,
+   improvements and practice problems from the KB (status `done`).
+4. **History**: past interviews and their reports are listed under the panel.
+
+On Cloud Run the records live in a private bucket `PROJECT-voice-coach-interviews`, mounted at
+`/data/interviews` (deploy.sh sets this up). Locally they go to `/tmp/interviews` (`INTERVIEW_DIR`).
+
 ## Deploy to your Google Cloud project (about 10 minutes)
 
 1. Open [Cloud Shell](https://shell.cloud.google.com) in the project that has your credits.
