@@ -20,7 +20,8 @@ echo "==> Project $PROJECT, region $REGION"
 
 echo "==> Turning on the APIs (first time takes a minute)"
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  secretmanager.googleapis.com generativelanguage.googleapis.com apikeys.googleapis.com aiplatform.googleapis.com
+  secretmanager.googleapis.com generativelanguage.googleapis.com apikeys.googleapis.com aiplatform.googleapis.com \
+  speech.googleapis.com texttospeech.googleapis.com
 
 secret_exists() { gcloud secrets describe "$1" >/dev/null 2>&1; }
 
@@ -61,13 +62,40 @@ if [ "${RESET_PASSCODE:-0}" = "1" ] || ! secret_exists voice-coach-passcode; the
   echo "    passcode saved"
 fi
 
+# LiveKit interviewer (Honu design). Needs a free LiveKit Cloud project: cloud.livekit.io -> Settings -> API keys.
+# Run once with SETUP_LIVEKIT=1 bash deploy.sh PROJECT to type the URL, key and secret here (never paste them in chat).
+put_secret() {  # name value
+  if secret_exists "$1"; then printf '%s' "$2" | gcloud secrets versions add "$1" --data-file=- >/dev/null
+  else printf '%s' "$2" | gcloud secrets create "$1" --data-file=- --replication-policy=automatic >/dev/null; fi
+}
+if [ "${SETUP_LIVEKIT:-0}" = "1" ]; then
+  echo "==> LiveKit Cloud settings (from cloud.livekit.io -> your project -> Settings -> API keys)"
+  read -r -p "LiveKit URL (wss://....livekit.cloud): " LK_URL_IN
+  read -r -s -p "API key: " LK_KEY_IN; echo
+  read -r -s -p "API secret: " LK_SECRET_IN; echo
+  case "$LK_URL_IN" in wss://*) ;; *) echo "The URL must start with wss://"; exit 1;; esac
+  [ -n "$LK_KEY_IN" ] && [ -n "$LK_SECRET_IN" ] || { echo "Key and secret are required."; exit 1; }
+  put_secret voice-coach-livekit-url "$LK_URL_IN"
+  put_secret voice-coach-livekit-key "$LK_KEY_IN"
+  put_secret voice-coach-livekit-secret "$LK_SECRET_IN"
+  unset LK_KEY_IN LK_SECRET_IN
+  echo "    saved in Secret Manager"
+fi
+LIVEKIT=0
+if [ "${SKIP_LIVEKIT:-0}" != "1" ] && secret_exists voice-coach-livekit-url && secret_exists voice-coach-livekit-key \
+   && secret_exists voice-coach-livekit-secret; then
+  LIVEKIT=1
+fi
+
 SA="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
-for s in voice-coach-gemini-key voice-coach-passcode; do
+SECRETS_LIST="voice-coach-gemini-key voice-coach-passcode"
+[ "$LIVEKIT" = 1 ] && SECRETS_LIST="$SECRETS_LIST voice-coach-livekit-url voice-coach-livekit-key voice-coach-livekit-secret"
+for s in $SECRETS_LIST; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$SA" \
     --role=roles/secretmanager.secretAccessor >/dev/null
 done
 # the default compute account also builds the container (source deploys), so it needs the builder role
-for role in roles/aiplatform.user roles/run.builder roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
+for role in roles/aiplatform.user roles/speech.client roles/serviceusage.serviceUsageConsumer roles/run.builder roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
   gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" \
     --role="$role" --condition=None >/dev/null 2>&1 || echo "    could not grant $role (ask the project owner)"
 done
@@ -113,13 +141,31 @@ if ! gcloud run services describe "$SERVICE" --region "$REGION" --format=json 2>
                 --add-volume-mount "volume=interviews,mount-path=/data/interviews")
 fi
 
+SECRET_FLAGS="GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest"
+LK_SECRETS="LIVEKIT_URL=voice-coach-livekit-url:latest,LIVEKIT_API_KEY=voice-coach-livekit-key:latest,LIVEKIT_API_SECRET=voice-coach-livekit-secret:latest"
+[ "$LIVEKIT" = 1 ] && SECRET_FLAGS="$SECRET_FLAGS,$LK_SECRETS"
+
 echo "==> Building and deploying (3 to 5 minutes)"
 gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated --quiet \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \
   --execution-environment gen2 "${VOLUME_FLAGS[@]}" \
-  --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest \
+  --set-secrets "$SECRET_FLAGS" \
   --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_LOCATION=$LIVE_LOC@NEON_LOCATION=$NEON_LOC@LIVE_MODELS=$LIVE_M@NEON_MODEL=$NEON_M@INTERVIEW_DIR=/data/interviews"
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
+
+if [ "$LIVEKIT" = 1 ]; then
+  # The worker keeps a connection open to LiveKit Cloud and waits to be sent into interview rooms, so it must
+  # stay running (min 1 instance, CPU always on). Stop it when you're done: SCALE_WORKER=0 bash deploy.sh ...
+  WORKER_MIN="${SCALE_WORKER:-1}"
+  echo "==> Building and deploying the LiveKit interviewer worker (5 to 8 minutes the first time)"
+  gcloud run deploy "$SERVICE-worker" --source worker --region "$REGION" --no-allow-unauthenticated --quiet \
+    --memory 2Gi --cpu 1 --no-cpu-throttling --min-instances "$WORKER_MIN" --max-instances 1 --port 8081 \
+    --execution-environment gen2 --set-secrets "$LK_SECRETS" \
+    --set-env-vars "^@^VC_API_URL=$URL@GOOGLE_CLOUD_PROJECT=$PROJECT@GOOGLE_CLOUD_LOCATION=$NEON_LOC@STT_LOCATION=${STT_LOCATION:-global}@CHECK_MODEL=${CHECK_MODEL:-gemini-3.8-flash}@CHECK_LOCATION=${CHECK_LOCATION:-global}@TTS_VOICE=${TTS_VOICE:-en-IN-Chirp3-HD-Charon}"
+  echo "    worker running with min instances $WORKER_MIN"
+else
+  echo "==> LiveKit interviewer not set up (run SETUP_LIVEKIT=1 bash deploy.sh $PROJECT to add it)"
+fi
 echo
 echo "Done. Open $URL , type your passcode, press 'Check models', then 'Start talking' or set up a mock interview."

@@ -18,8 +18,11 @@ Settings (environment variables):
   VOICE_NAME             prebuilt voice name (default Puck)
   MOCK_LIVE=1            fake model for local testing without any Google account
   INTERVIEW_DIR          where mock-interview records are kept (deploy.sh mounts a Cloud Storage bucket)
+  LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET
+                         turn on the LiveKit voice interviewer (worker/interviewer.py) for resume interviews
+  LIVEKIT_AGENT          the worker's agent name (default vc-interviewer)
 """
-import asyncio, json, logging, os, hmac, time
+import asyncio, datetime, json, logging, os, hmac, secrets, time
 from pathlib import Path
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Header, HTTPException, Request
@@ -45,6 +48,11 @@ LOCATION = os.environ.get('GOOGLE_CLOUD_LOCATION', 'us-central1')
 NEON_LOCATION = os.environ.get('NEON_LOCATION') or ('global' if (os.environ.get('USE_VERTEX') == '1' or not os.environ.get('GEMINI_API_KEY')) else LOCATION)
 VOICE = os.environ.get('VOICE_NAME', 'Puck')
 MOCK = os.environ.get('MOCK_LIVE') == '1'
+LK_URL = os.environ.get('LIVEKIT_URL', '')
+LK_KEY = os.environ.get('LIVEKIT_API_KEY', '')
+LK_SECRET = os.environ.get('LIVEKIT_API_SECRET', '')
+LK_AGENT = os.environ.get('LIVEKIT_AGENT', 'vc-interviewer')
+LIVEKIT = bool(LK_URL and LK_KEY and LK_SECRET)
 
 import inspect
 app = FastAPI(title='Infosys voice coach')
@@ -81,7 +89,7 @@ if GUIDE.is_dir() and (GUIDE / 'index.html').is_file():
 @app.get('/api/info')
 def info():
     return {'model': 'mock' if MOCK else MODEL, 'models': MODELS, 'neon': NEON, 'built': kb.built, 'counts': kb.counts,
-            'labels': kb.labels, 'total': len(kb.docs), 'passcode_set': bool(PASSCODE)}
+            'labels': kb.labels, 'total': len(kb.docs), 'passcode_set': bool(PASSCODE), 'livekit': LIVEKIT}
 
 
 @app.get('/api/search')
@@ -228,6 +236,9 @@ def get_interview(iid: str, x_passcode: str | None = Header(None)):
     rec = _get_interview(iid)
     out = {k: rec[k] for k in ('id', 'created', 'status', 'setup', 'messages', 'code', 'hints', 'started', 'ended', 'result')}
     out['kind'] = interviews.kind_of(rec)
+    out['engine'] = rec.get('engine', 'gemini')
+    out['worker_state'] = rec.get('worker_state')
+    out['answers'] = rec.get('answers', [])
     # the questions' notes are only shown once the interview is over
     if out['kind'] == 'resume':
         out['questions'] = [{'id': q['id'], 'title': q['title']} for q in rec['questions']]
@@ -248,6 +259,81 @@ async def end_interview(iid: str, x_passcode: str | None = Header(None)):
         log.exception('evaluation failed')
         raise HTTPException(502, f'Could not grade the interview: {type(e).__name__}: {e}'[:400])
     return get_interview(iid, x_passcode)
+
+
+# ---------------------------------------------------------------- LiveKit voice interviewer (Honu design)
+# The browser joins a LiveKit room with a token from here. The token also dispatches our worker
+# (worker/interviewer.py) into the room, with a one-time key that lets it read the plan and save answers.
+
+@app.post('/api/interviews/{iid}/room')
+def interview_room(iid: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    if not LIVEKIT:
+        raise HTTPException(503, 'The LiveKit interviewer is not set up on this server (LIVEKIT_* settings).')
+    rec = _get_interview(iid)
+    if interviews.kind_of(rec) != 'resume':
+        raise HTTPException(400, 'The LiveKit interviewer runs resume interviews.')
+    if rec['status'] == 'done':
+        raise HTTPException(409, 'This interview is already finished.')
+    from livekit import api as lk
+    rec['engine'] = 'livekit'
+    rec['identity'] = rec.get('identity') or f'candidate-{iid[:12]}'
+    rec['worker_key'] = rec.get('worker_key') or secrets.token_urlsafe(24)
+    rec.setdefault('answers', [])
+    if rec.get('worker_state') in (None, 'left', 'failed'):
+        rec['worker_state'] = 'waiting'
+    interviews.save(rec)
+    room = f'vc-{iid}'
+    token = (lk.AccessToken(LK_KEY, LK_SECRET).with_identity(rec['identity']).with_name('Candidate')
+             .with_grants(lk.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True, can_publish_data=True))
+             .with_room_config(lk.RoomConfiguration(agents=[lk.RoomAgentDispatch(
+                 agent_name=LK_AGENT, metadata=json.dumps({'id': iid, 'key': rec['worker_key']}))]))
+             .with_ttl(datetime.timedelta(hours=2)).to_jwt())
+    return {'url': LK_URL, 'token': token, 'room': room, 'identity': rec['identity']}
+
+
+def _worker_rec(iid, authorization):
+    rec = _get_interview(iid)
+    key = rec.get('worker_key') or ''
+    given = (authorization or '').removeprefix('Bearer ').strip()
+    if not key or not hmac.compare_digest(given.encode(), key.encode()):
+        raise HTTPException(401, 'bad worker key')
+    return rec
+
+
+@app.get('/api/interviews/{iid}/worker')
+def worker_plan(iid: str, authorization: str | None = Header(None)):
+    rec = _worker_rec(iid, authorization)
+    return {'identity': rec['identity'], 'minutes': rec['setup']['minutes'], 'lang': rec['setup'].get('lang', 'en'),
+            'questions': [{'text': q['title'], 'topic': q.get('topic', '')} for q in rec['questions']],
+            'answers': rec.get('answers', []),
+            'greeting': f"Hi, I'm your interviewer. We have {len(rec['questions'])} questions about your resume. "
+                        "Take your time, and say next question whenever you want to move on. Let's start. "}
+
+
+@app.post('/api/interviews/{iid}/worker')
+async def worker_event(iid: str, request: Request, authorization: str | None = Header(None)):
+    rec = _worker_rec(iid, authorization)
+    body = await request.json()
+    if 'state' in body:
+        rec['worker_state'] = str(body['state'])[:20]
+        if body['state'] == 'started' and rec['status'] == 'pre':
+            rec['status'], rec['started'] = 'in_progress', time.time()
+        interviews.save(rec)
+        return {'ok': True}
+    index, text = int(body.get('index', -1)), str(body.get('text', ''))[:7000].strip()
+    answers = rec.setdefault('answers', [])
+    if 0 <= index < len(answers) and answers[index] == text:
+        return {'saved': True}  # a retried save
+    if index != len(answers) or index >= len(rec['questions']) or not text or rec['status'] == 'done':
+        raise HTTPException(409, 'unexpected answer index')
+    answers.append(text)
+    t = round(time.time() - (rec.get('started') or time.time()))
+    rec['messages'] += [{'who': 'interviewer', 'text': rec['questions'][index]['title'], 't': t},
+                        {'who': 'candidate', 'text': text, 't': t}]
+    rec['current'] = len(answers)
+    interviews.save(rec)
+    return {'saved': True}
 
 
 @app.get('/healthz')

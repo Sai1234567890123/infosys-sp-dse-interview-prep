@@ -42,6 +42,8 @@
     const savedModel = store.get('model', '');
     sel.value = liveOpts.includes(savedModel) ? savedModel : (sel.options[0] && sel.options[0].value);
     sel.addEventListener('change', () => { store.set('model', sel.value); if (wantLive) restart(); });
+    $('#ivEngine').value = store.get('engine', 'livekit');
+    if (!iv) setKind(kind);
     Object.entries(d.counts).forEach(([k, v]) => {
       const o = document.createElement('option'); o.value = k; o.textContent = `${d.labels[k] || k} (${v})`;
       $('#src').appendChild(o);
@@ -219,6 +221,7 @@
     kind = k; store.set('ivkind', k);
     document.querySelectorAll('.ivtabs button').forEach((b) => b.classList.toggle('on', b.dataset.kind === k));
     document.querySelectorAll('.dsa-only').forEach((x) => { x.hidden = k !== 'dsa'; });
+    document.querySelectorAll('.res-only').forEach((x) => { x.hidden = k !== 'resume' || (x.classList.contains('lk-only') && !info.livekit); });
     const opts = k === 'resume' ? [5, 6, 7, 8] : [1, 2, 3], def = k === 'resume' ? 7 : 2;
     $('#ivN').replaceChildren(...opts.map((n) => { const o = document.createElement('option'); o.textContent = n; o.selected = n === def; return o; }));
     $('#ivCheck').hidden = true;
@@ -366,7 +369,9 @@
     try { d = await pending; } catch (err) { $('#ivJoin').disabled = false; return; } finally { $('#ivJoin').disabled = false; }
     try { await startAudio(); } catch (err) { $('#ivPrep').textContent = 'Microphone blocked: ' + err.message; return; }
     pending = null;
-    iv = { id: d.id, kind: d.kind, minutes: d.setup.minutes, n: d.questions.length, started: 0, notes: new Set(), timer: null };
+    const useLk = d.kind === 'resume' && info.livekit && $('#ivEngine').value === 'livekit';
+    store.set('engine', $('#ivEngine').value);
+    iv = { id: d.id, kind: d.kind, lk: useLk, minutes: d.setup.minutes, n: d.questions.length, started: 0, notes: new Set(), timer: null };
     $('#ivCheck').hidden = true; $('#ivLive').hidden = false; $('#resumeBox').hidden = true;
     $('#ivQs').textContent = d.kind === 'resume' ? `Resume interview · ${d.questions.length} questions` : `${d.setup.track} · ${d.setup.level} · ${d.questions.length} question(s)`;
     $('#ivLiveTip').textContent = d.kind === 'resume' ? 'Answer out loud. Pause to think whenever you need.' : 'Answer out loud. Send code with the code box below; the interviewer reads it.';
@@ -376,10 +381,97 @@
       $('#code').closest('details').open = true; $('#code').value = '';
       $('#code').closest('details').querySelector('summary').textContent = 'Code box: write your C++ here and send it to the interviewer';
     }
+    $('#ivRepeat').hidden = $('#ivMute').hidden = $('#lkBox').hidden = !useLk;
+    $('#ivNext').hidden = useLk;
+    $('#ivDone').textContent = useLk ? 'Finish answer' : 'Done answering';
+    if (useLk) { stopAudio(); await joinLiveKit(iv); return; }
     wantLive = true; resumeHandle = null; setGo(true); $('#go').textContent = 'Interview running'; connect();
   });
-  $('#ivDone').addEventListener('click', () => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'nudge', what: 'done' })); line('sys', 'You finished your answer.'); } });
+  $('#ivDone').addEventListener('click', () => { if (iv && iv.lk) { lkCall('vc.finish-answer'); return; } if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'nudge', what: 'done' })); line('sys', 'You finished your answer.'); } });
   $('#ivNext').addEventListener('click', () => { if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'nudge', what: 'next' })); line('sys', 'Moving to the next question…'); } });
+  // ---------- LiveKit interviewer (Honu design): room + worker + captions + Finish answer / Repeat question RPCs
+  const lk = { room: null, agent: null, index: 0, total: 0, seq: -1, muted: false };
+  async function joinLiveKit(cur) {
+    const L = window.LivekitClient;
+    $('#lkState').textContent = 'Starting the interviewer…'; $('#lkQuestion').textContent = ''; $('#lkDraft').textContent = '';
+    const r = await fetch(`/api/interviews/${cur.id}/room`, { method: 'POST', headers: headers() });
+    if (!r.ok) { $('#lkState').textContent = 'Could not start: ' + await errText(r); return; }
+    const t = await r.json();
+    const room = new L.Room({ adaptiveStream: true, dynacast: true, audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    lk.room = room; lk.agent = null; lk.seq = -1;
+    room.on(L.RoomEvent.TrackSubscribed, (track) => {
+      if (track.kind === 'audio') { const a = track.attach(); a.className = 'lkaudio'; document.body.appendChild(a); }
+    });
+    room.on(L.RoomEvent.ParticipantConnected, (p) => { if (!lk.agent) lk.agent = p.identity; });
+    room.on(L.RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic !== 'vc.interview') return;
+      if (participant && !lk.agent) lk.agent = participant.identity;
+      try { onLkEvent(JSON.parse(new TextDecoder().decode(payload))); } catch (e) { /* ignore a bad packet */ }
+    });
+    room.on(L.RoomEvent.Reconnected, () => { $('#lkState').textContent = 'Reconnected'; lkSync(); });
+    room.on(L.RoomEvent.Reconnecting, () => { $('#lkState').textContent = 'Connection lost, reconnecting…'; });
+    room.on(L.RoomEvent.Disconnected, () => { if (iv && iv.lk) $('#lkState').textContent = 'Disconnected. End the interview to get feedback on the saved answers.'; });
+    try {
+      await room.connect(t.url, t.token);
+      await room.localParticipant.setMicrophoneEnabled(true);
+    } catch (err) { $('#lkState').textContent = 'Could not join the room: ' + err.message; return; }
+    // wait for the worker to be ready, like Honu's setup screen
+    const t0 = Date.now();
+    while (iv && iv.id === cur.id) {
+      const s = await fetch(`/api/interviews/${cur.id}`, { headers: headers() }).then((x) => x.json()).catch(() => ({}));
+      if (s.worker_state === 'ready' || s.worker_state === 'started') break;
+      if (s.worker_state === 'failed' || Date.now() - t0 > 45000) {
+        $('#lkState').replaceChildren('The interviewer did not start. ');
+        const b = el('button', 'link', 'Try again'); b.type = 'button';
+        b.addEventListener('click', () => { room.disconnect(); joinLiveKit(cur); }); $('#lkState').appendChild(b); return;
+      }
+      await new Promise((res) => setTimeout(res, 1000));
+    }
+    if (!iv) return;
+    $('#lkState').textContent = 'Interviewer joined'; status('Interview live', 'live');
+    startClock();
+    line('sys', 'Connected. Answer out loud; your words appear under the question. Pause to think as long as you need.');
+  }
+  function onLkEvent(m) {
+    switch (m.kind) {
+      case 'question':
+        lk.index = m.index; lk.total = m.total; lk.seq = -1;
+        $('#lkQuestion').textContent = m.text; $('#lkDraft').textContent = '';
+        $('#lkProgress').textContent = `Question ${m.index + 1} of ${m.total}${m.topic ? ' · ' + m.topic : ''}`;
+        line('coach', m.text); break;
+      case 'draft':
+        if (m.index !== lk.index || m.seq <= lk.seq) return;  // a late packet never replaces newer words
+        lk.seq = m.seq; $('#lkDraft').textContent = m.text; break;
+      case 'answer': line('you', m.text); $('#lkDraft').textContent = ''; break;
+      case 'agent': $('#lkState').textContent = ({ speaking: 'Interviewer speaking', thinking: 'Checking your answer…', listening: 'Listening', initializing: 'Starting…' })[m.state] || m.state; break;
+      case 'user': if (m.state === 'speaking') $('#lkState').textContent = 'You are speaking'; break;
+      case 'save_error': case 'error': line('err', m.text); break;
+      case 'complete': line('sys', 'That was the last question. Writing your feedback…'); setTimeout(() => iv && finishInterview(), 2500); break;
+    }
+  }
+  async function lkCall(method) {
+    if (!lk.room || !lk.agent) { line('err', 'The interviewer has not joined yet.'); return; }
+    try {
+      const res = await lk.room.localParticipant.performRpc({ destinationIdentity: lk.agent, method, payload: String(lk.index), responseTimeout: 15000 });
+      if (method === 'vc.finish-answer') line('sys', 'Answer saved.');
+      return res;
+    } catch (err) { line('err', err.message || String(err)); }
+  }
+  async function lkSync() {
+    const res = await lkCall('vc.state');
+    if (!res) return;
+    const st = JSON.parse(res);
+    if (st.question) onLkEvent({ kind: 'question', index: st.index, total: st.total, text: st.question, topic: st.topic });
+    if (st.draft) $('#lkDraft').textContent = st.draft;
+  }
+  $('#ivRepeat').addEventListener('click', () => lkCall('vc.repeat-question'));
+  $('#ivMute').addEventListener('click', async () => {
+    if (!lk.room) return;
+    lk.muted = !lk.muted;
+    await lk.room.localParticipant.setMicrophoneEnabled(!lk.muted);
+    $('#ivMute').textContent = lk.muted ? 'Unmute' : 'Mute';
+  });
+
   function startClock() {
     iv.started = Date.now();
     const per = (iv.minutes * 60) / iv.n;
@@ -388,7 +480,7 @@
       const used = (Date.now() - iv.started) / 1000, left = iv.minutes * 60 - used;
       $('#ivClock').textContent = left > 0 ? fmt(left) + ' left' : 'Time up';
       $('#ivClock').classList.toggle('err', left < 120);
-      const note = (key, text) => { if (!iv.notes.has(key)) { iv.notes.add(key); if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'text', text })); } };
+      const note = (key, text) => { if (!iv.notes.has(key)) { iv.notes.add(key); if (!iv.lk && ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'text', text })); } };
       for (let q = 1; q < iv.n; q++) if (used >= per * q) note('q' + q, `(Time note: about ${Math.round(per / 60)} minutes per question have gone. Wrap up the current question and move on${iv.kind === 'resume' ? ' (call next_question)' : ''}.)`);
       if (left <= 120) note('2min', '(Time note: 2 minutes left in the interview. Start wrapping up.)');
       if (left <= 0) note('end', '(Time note: time is up. Thank the candidate and call end_interview.)');
@@ -398,6 +490,8 @@
     if (!iv) return;
     const id = iv.id;
     clearInterval(iv.timer); iv = null;
+    if (lk.room) { lk.room.disconnect(); lk.room = null; }
+    document.querySelectorAll('audio.lkaudio').forEach((a) => a.remove());
     wantLive = false; setGo(false); if (ws) ws.close(); stopAudio(); stopCam();
     $('#ivLive').hidden = true; setKind(kind);
     $('#code').closest('details').querySelector('summary').textContent = 'Paste my C++ code for review (Neon checks it)';

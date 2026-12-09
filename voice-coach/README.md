@@ -44,10 +44,37 @@ C++ in the code box and a rubric for understanding, approach, complexity, edge c
 Turn-taking: in interviews the voice model waits longer through pauses (end-of-speech sensitivity low, 1.5 s of silence;
 change it with `INTERVIEW_SILENCE_MS`).
 
-Why not the video's cascaded voice stack (Deepgram + LLM + ElevenLabs over LiveKit)? He chose it because realtime voice models
-were costly and weak at tool calls. Here the interview needs almost no tool calls (questions are planned before the call and
-handed out by the server), Gemini Live already runs on your GCP credits with one key, and one model has lower latency than
-three services chained together. The lessons from his bugs (cutting people off, never moving on) are handled above.
+### LiveKit interviewer (the Honu design from code100x/ai-interviewer-resume)
+
+Resume interviews can run on the same architecture as Honu, rebuilt here on Google Cloud
+(fresh code: the Honu repo has no license file, so nothing is copied from it):
+
+```
+browser (livekit-client) <-> LiveKit Cloud room <-> worker/interviewer.py (Cloud Run, always on)
+                                                     Silero VAD + LiveKit turn detector
+                                                     Google Speech-to-Text -> answer check -> Google Text-to-Speech
+                                                     saves each answer to  /api/interviews/{id}/worker
+```
+
+- Questions are planned before the call (Neon, from the resume). The worker asks them in order and never improvises.
+- End of an answer = a pause (1.15 to 3.2 s endpointing) + the turn detector + quick rules ("and then…" means keep listening,
+  "next question" skips, "repeat that" repeats) + a Gemini check bounded at 2.2 s that says COMPLETE / IGNORE / REPEAT.
+  If you start talking again during the check, both parts are kept together.
+- Live captions (interim words replace each other in place; late packets are dropped by sequence number),
+  **Finish answer** and **Repeat question** buttons (LiveKit RPCs, safe to double-click), Mute, and resync after a reconnect.
+- Feedback uses the same Neon grading as the other interviews.
+
+Set it up once (needs a free LiveKit Cloud project: cloud.livekit.io -> Settings -> API keys). You type the URL, key and
+secret into Cloud Shell; they go straight to Secret Manager:
+
+```
+SETUP_LIVEKIT=1 bash deploy.sh PROJECT_ID
+```
+
+Later runs of `bash deploy.sh PROJECT_ID` reuse them. The worker runs as a second Cloud Run service
+(`voice-coach-worker`, 1 vCPU, 2 GiB, always on so LiveKit can send it into rooms). Turn it off when you don't need it:
+`SCALE_WORKER=0 bash deploy.sh PROJECT_ID`. Worker settings: `STT_MODEL`, `STT_LOCATION`, `TTS_VOICE`, `CHECK_MODEL`,
+`MIN_PAUSE`, `MAX_PAUSE`, `CHECK_BUDGET`. Tests: `cd worker && python -m unittest test_worker.py`.
 
 Records live in the private bucket `PROJECT-voice-coach-interviews`, mounted at `/data/interviews` (deploy.sh sets it up).
 Locally they go to `/tmp/interviews` (`INTERVIEW_DIR`).
