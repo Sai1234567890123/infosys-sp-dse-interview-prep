@@ -542,6 +542,15 @@ async def ws_endpoint(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     except Exception as e:  # show the real reason (wrong model id, region, permission) to the user
+        if '1011' in str(e) or 'pre-admission' in str(e):
+            # Gemini dropped the session while it was still starting up: let the page reconnect by itself
+            log.warning('live session closed by Gemini during start-up: %s', e)
+            try:
+                await ws.send_json({'type': 'retry', 'text': 'Gemini was slow to start the session. Reconnecting…'})
+                await ws.close(code=4011)
+            except Exception:
+                pass
+            return
         log.exception('live session failed')
         try:
             await ws.send_json({'type': 'error', 'text': f'{type(e).__name__}: {e}'[:600], 'fatal': True})
@@ -591,11 +600,20 @@ async def pump(ws, session, model, recorder=None):
 
     last_code = {'text': ''}
 
+    # Gemini rejects a session that gets too much audio before its first reply ("pre-admission audio"),
+    # so in an interview, where Gemini speaks first, mic audio is dropped until that first reply (10 s at most).
+    admitted = asyncio.Event()
+    if not recorder:
+        admitted.set()
+    asyncio.get_running_loop().call_later(10, admitted.set)
+
     async def upstream():
         while True:
             msg = await ws.receive()
             if msg.get('type') == 'websocket.disconnect':
                 raise WebSocketDisconnect()
+            if msg.get('bytes') and not admitted.is_set():
+                continue
             if msg.get('bytes'):
                 await session.send_realtime_input(audio=types.Blob(data=msg['bytes'], mime_type='audio/pcm;rate=16000'))
             elif msg.get('text'):
@@ -632,6 +650,7 @@ async def pump(ws, session, model, recorder=None):
     async def downstream():
         while True:
             async for r in session.receive():
+                admitted.set()
                 if r.session_resumption_update and r.session_resumption_update.resumable and r.session_resumption_update.new_handle:
                     await ws.send_json({'type': 'resume_handle', 'handle': r.session_resumption_update.new_handle})
                 if r.go_away:

@@ -9,7 +9,7 @@
   let info = { labels: {}, models: [] };
   let ws = null, ctxIn = null, ctxOut = null, mic = null, micNode = null, player = null, audioBusy = null;
   let speed = parseFloat(store.get('speed', '1')) || 1;
-  let resumeHandle = null, wantLive = false, wsFatal = false, coachLine = null, youLine = null, focusId = null;
+  let resumeHandle = null, wantLive = false, wsFatal = false, liveReady = false, retries1011 = 0, coachLine = null, youLine = null, focusId = null;
   let iv = null; // the mock interview in progress: {id, minutes, n, started, notes:Set, timer}
 
   // ---------- setup
@@ -89,7 +89,7 @@
           const node = new AudioWorkletNode(c, 'mic-capture');
           c.createMediaStreamSource(stream).connect(node);
           node.port.onmessage = (e) => {
-            if (e.data instanceof ArrayBuffer) { if (ws && ws.readyState === 1) ws.send(e.data); }
+            if (e.data instanceof ArrayBuffer) { if (liveReady && ws && ws.readyState === 1) ws.send(e.data); }  // no audio until Gemini is ready
             else if ('level' in e.data) {
               const w = Math.min(100, e.data.level * 300) + '%';
               $('#level').style.width = w; $('#ckLevel').style.width = w;
@@ -131,7 +131,7 @@
   // ---------- connection
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    wsFatal = false;
+    wsFatal = false; liveReady = false;
     ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.binaryType = 'arraybuffer';
     status('Connecting…');
@@ -143,7 +143,7 @@
       if (e.data instanceof ArrayBuffer) { if (player) player.port.postMessage(e.data, [e.data]); return; }
       const m = JSON.parse(e.data);
       switch (m.type) {
-        case 'ready': wsFatal = false; status('Listening', 'live');
+        case 'ready': wsFatal = false; liveReady = true; retries1011 = 0; status('Listening', 'live');
           line('sys', m.interview ? `Interview connected (${m.model}). The interviewer will start; answer out loud.`
             : `Connected to ${m.model}${m.neon ? ' with ' + m.neon + ' for deep answers' : ''}. Say hi, or ask about a problem.`);
           if (m.interview && iv && !iv.started) startClock(); break;
@@ -159,13 +159,16 @@
         case 'neon': showNeon(m); break;
         case 'resume_handle': resumeHandle = m.handle; break;
         case 'go_away': line('sys', 'Session is about to roll over; reconnecting…'); break;
+        case 'retry': line('sys', m.text); break;
         case 'error': if (m.fatal) wsFatal = true; line('err', m.text); status('Error', 'err'); break;
       }
     };
     ws.onclose = (e) => {
+      liveReady = false;
       ws = null;
       if (e.code === 4001) { wantLive = false; setGo(false); stopAudio(); status('Wrong passcode', 'err'); }
-      else if (wantLive && (wsFatal || e.code === 4002)) { wantLive = false; setGo(false); stopAudio(); status('Error', 'err'); }
+      else if (wantLive && e.code === 4011 && retries1011 < 3) { retries1011 += 1; status('Reconnecting…'); setTimeout(() => wantLive && connect(), 1500 * retries1011); }
+      else if (wantLive && (wsFatal || e.code === 4002 || e.code === 4011)) { wantLive = false; setGo(false); stopAudio(); status('Error', 'err'); }
       else if (wantLive) { status('Reconnecting…'); setTimeout(() => wantLive && connect(), 800); }
       else status('Not connected');
     };
