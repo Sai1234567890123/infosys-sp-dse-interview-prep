@@ -23,22 +23,34 @@ shows the notes and tested C++ on screen.
 - Session resumption, so long sessions reconnect on their own.
 - **Check models** shows whether Neon and each voice model work with your key.
 
-## Full mock interview (Start interview panel)
+## Interview practice (follows Harkirat Singh's AI interviewer video)
 
-The flow follows the design of Harkirat Singh's open source `ai-interviewer` (code100x):
+**From my resume**
+1. Drop your resume (PDF, or paste the text). It is stored in the private bucket (`resumes/`) and its text is extracted on the server.
+2. Pick one of three:
+   - **Roast my resume**: Neon gives a score and witty but useful roasts, each with a fix.
+   - **Improve my resume**: line-by-line suggestions you can tick or untick, then export as PDF (print), Markdown or text.
+     Neon never invents numbers; it leaves `[placeholders]` for you to fill.
+   - **AI interview on my resume**: Neon plans 5 to 8 questions about your own projects (follow-ups and what a strong answer covers).
+3. **Pre-check**: microphone level, a speaker test sound and an optional camera self-view (the video never leaves your device).
+4. **Live interview** with Gemini 3.8 Live. The server hands out questions one at a time (`next_question`), so the
+   interviewer can't get stuck or skip ahead. **Done answering** and **Next question** buttons are there if it ever waits.
+5. **Feedback**: Neon grades the whole transcript (depth on own projects, fundamentals, trade-offs, ownership, communication),
+   with a "stronger answer" for each question.
 
-1. **Setup**: pick SP or DSE, level, 1 to 3 questions, time limit, topics and a short note about you.
-   The server picks questions (2026 papers first) and saves an interview record (status `pre`).
-2. **Live call**: the voice interviewer greets you, shows only the statement, asks you to restate it,
-   probes your approach and complexity, gives at most 3 hints, and reads your C++ from the code box.
-   The server saves the transcript, code and hints as the call goes on (status `in_progress`).
-3. **End**: press End (or the interviewer ends when time is up). Neon grades the whole transcript
-   against a fixed rubric and returns a JSON report: score, verdict, per-question outcome, strengths,
-   improvements and practice problems from the KB (status `done`).
-4. **History**: past interviews and their reports are listed under the panel.
+**Infosys DSA questions**: the same setup → check → live → report flow, with 1 to 3 questions from the 2026 papers and our database,
+C++ in the code box and a rubric for understanding, approach, complexity, edge cases, coding and communication.
 
-On Cloud Run the records live in a private bucket `PROJECT-voice-coach-interviews`, mounted at
-`/data/interviews` (deploy.sh sets this up). Locally they go to `/tmp/interviews` (`INTERVIEW_DIR`).
+Turn-taking: in interviews the voice model waits longer through pauses (end-of-speech sensitivity low, 1.5 s of silence;
+change it with `INTERVIEW_SILENCE_MS`).
+
+Why not the video's cascaded voice stack (Deepgram + LLM + ElevenLabs over LiveKit)? He chose it because realtime voice models
+were costly and weak at tool calls. Here the interview needs almost no tool calls (questions are planned before the call and
+handed out by the server), Gemini Live already runs on your GCP credits with one key, and one model has lower latency than
+three services chained together. The lessons from his bugs (cutting people off, never moving on) are handled above.
+
+Records live in the private bucket `PROJECT-voice-coach-interviews`, mounted at `/data/interviews` (deploy.sh sets it up).
+Locally they go to `/tmp/interviews` (`INTERVIEW_DIR`).
 
 ## Deploy to your Google Cloud project (about 10 minutes)
 

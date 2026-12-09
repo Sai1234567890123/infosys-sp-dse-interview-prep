@@ -15,10 +15,10 @@ def tone(seconds=1.2, rate=24000):
     return bytes(out)
 
 
-async def run_mock(ws, run_tool, focus, recorder=None, kb=None):
+async def run_mock(ws, run_tool, focus, recorder=None, kb=None, interview_tool=None):
     await ws.send_json({'type': 'ready', 'model': 'mock', 'interview': bool(recorder)})
     if recorder:
-        await run_mock_interview(ws, recorder, kb)
+        await run_mock_interview(ws, recorder, kb, interview_tool)
         return
     audio_bytes = 0
     try:
@@ -52,11 +52,12 @@ async def run_mock(ws, run_tool, focus, recorder=None, kb=None):
         return
 
 
-async def run_mock_interview(ws, rec, kb):
+async def run_mock_interview(ws, rec, kb, interview_tool=None):
     """Fake interviewer: walks through the planned questions, one per candidate reply."""
-    from interviews import public_question
+    from interviews import public_question, kind_of
     qs = rec.rec['questions']
     step = 0
+    resume = kind_of(rec.rec) == 'resume'
 
     async def say(text):
         await ws.send_json({'type': 'transcript', 'who': 'coach', 'text': text})
@@ -78,10 +79,27 @@ async def run_mock_interview(ws, rec, kb):
                 rec.code(m.get('text', ''), m.get('note', ''))
                 await say('Mock interviewer: thanks for the code. What is its time complexity?')
                 continue
-            if m.get('type') != 'text' or not m.get('text') or m['text'].startswith('(Time'):
+            if m.get('type') == 'nudge' and m.get('what') == 'done':
+                await say('Mock interviewer: thanks, got it.')
                 continue
-            rec.add('you', m['text'])
-            rec.flush()
+            nudge_next = m.get('type') == 'nudge' and m.get('what') == 'next'
+            if not nudge_next and (m.get('type') != 'text' or not m.get('text') or m['text'].startswith('(Time')):
+                continue
+            if not nudge_next:
+                rec.add('you', m['text'])
+                rec.flush()
+            if resume:
+                await ws.send_json({'type': 'tool', 'name': 'next_question', 'args': {}})
+                res, cards = interview_tool('next_question', {}, rec)
+                if cards:
+                    await ws.send_json({'type': 'cards', 'items': cards})
+                if res.get('none_left'):
+                    await say('Mock interviewer: that is all, thank you!')
+                    interview_tool('end_interview', {}, rec)
+                    await ws.send_json({'type': 'interview_over', 'reason': 'done'})
+                else:
+                    await say(f"Mock interviewer: question {res['number']}. {res['question']}")
+                continue
             if step < len(qs):
                 d = kb.get(qs[step]['id'])
                 await ws.send_json({'type': 'tool', 'name': 'show_question', 'args': {'id': d['id']}})

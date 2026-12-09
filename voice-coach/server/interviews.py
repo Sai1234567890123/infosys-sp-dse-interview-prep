@@ -22,6 +22,12 @@ TRACKS = {
 LEVELS = {'easy': (0, 1300), 'medium': (1250, 1700), 'hard': (1600, 9999)}
 RUBRIC = ['Problem understanding', 'Approach and correctness', 'Complexity analysis',
           'Edge cases and testing', 'Coding (C++)', 'Communication']
+RESUME_RUBRIC = ['Depth on own projects', 'Technical fundamentals', 'Problem solving and trade-offs',
+                 'Ownership and impact', 'Communication and clarity']
+
+
+def kind_of(rec):
+    return rec.get('kind', 'dsa')
 _locks = {}
 
 
@@ -56,8 +62,8 @@ def history(limit=30):
         except Exception:
             continue
         res = r.get('result') or {}
-        out.append({'id': r['id'], 'created': r['created'], 'status': r['status'], 'track': r['setup']['track'],
-                    'level': r['setup']['level'], 'questions': [q['title'] for q in r['questions']],
+        out.append({'id': r['id'], 'created': r['created'], 'status': r['status'], 'kind': kind_of(r), 'track': r['setup']['track'],
+                    'level': r['setup']['level'], 'questions': [q['title'][:60] for q in r['questions']],
                     'score': res.get('overall_score'), 'verdict': res.get('verdict')})
     return out
 
@@ -103,20 +109,36 @@ def pick_questions(kb, track, level, topics, n, avoid=()):
     return chosen
 
 
-def create(kb, setup):
+def clean_setup(setup):
+    kind = 'resume' if setup.get('kind') == 'resume' else 'dsa'
     track = setup.get('track') if setup.get('track') in TRACKS else 'SP'
     level = setup.get('level') if setup.get('level') in LEVELS else 'medium'
-    n = max(1, min(3, int(setup.get('questions') or 2)))
+    if kind == 'resume':
+        n = max(3, min(8, int(setup.get('questions') or 7)))
+    else:
+        n = max(1, min(3, int(setup.get('questions') or 2)))
     minutes = max(10, min(60, int(setup.get('minutes') or 30)))
     topics = [t.strip() for t in (setup.get('topics') or []) if t and t.strip()][:6]
     about = (setup.get('about') or '').strip()[:2000]
-    recent = {q['id'] for h in history(10) for q in _safe_questions(h['id'])}
-    qs = pick_questions(kb, track, level, topics, n, avoid=recent)
+    return {'kind': kind, 'track': track, 'level': level, 'questions': n, 'minutes': minutes, 'topics': topics,
+            'about': about, 'lang': setup.get('lang', 'en')}
+
+
+def create(kb, setup, plan=None, resume_id=None):
+    """setup comes from clean_setup. For a resume interview, plan is the question plan Neon wrote from the resume."""
+    kind = setup['kind']
+    if kind == 'resume':
+        questions = [{'id': f'R{i}', 'title': q['question'], 'topic': q.get('topic', ''),
+                      'follow_ups': q.get('follow_ups', [])[:3], 'good_answer': q.get('good_answer', '')}
+                     for i, q in enumerate(plan['questions'], 1)]
+    else:
+        recent = {q['id'] for h in history(10) for q in _safe_questions(h['id'])}
+        qs = pick_questions(kb, setup['track'], setup['level'], setup['topics'], setup['questions'], avoid=recent)
+        questions = [{'id': d['id'], 'title': d.get('title', ''), 'rating': _rating(d)} for d in qs]
     rec = {
-        'id': uuid.uuid4().hex, 'created': time.time(), 'status': 'pre',
-        'setup': {'track': track, 'level': level, 'questions': n, 'minutes': minutes, 'topics': topics,
-                  'about': about, 'lang': setup.get('lang', 'en')},
-        'questions': [{'id': d['id'], 'title': d.get('title', ''), 'rating': _rating(d)} for d in qs],
+        'id': uuid.uuid4().hex, 'created': time.time(), 'status': 'pre', 'kind': kind,
+        'setup': setup, 'questions': questions, 'current': 0,
+        'resume_id': resume_id, 'candidate_summary': (plan or {}).get('candidate_summary', ''),
         'messages': [], 'code': [], 'hints': 0, 'started': None, 'ended': None, 'result': None,
     }
     save(rec)
@@ -139,7 +161,41 @@ def public_question(d):
 
 # ---------------------------------------------------------------- 2. live interview
 
+TURN_TAKING = """TURN-TAKING (important, real candidates complained about this)
+- Never start talking while the candidate is in the middle of an answer. People pause to think: a pause is not
+  the end of an answer. If they trail off, wait, or say only "take your time".
+- When they have clearly finished, ALWAYS respond: acknowledge in a few words, then ask a follow-up or move on.
+  Never leave the candidate in silence.
+- "(The candidate finished answering.)" means respond now. "(The candidate pressed Next question.)" means
+  move on to the next question right away."""
+
+
+def resume_prompt(rec):
+    s = rec['setup']
+    n = len(rec['questions'])
+    about = f"\nWHAT THE CANDIDATE TOLD YOU:\n{s['about']}\n" if s['about'] else ''
+    return f"""MODE: RESUME INTERVIEW. You are a warm but sharp senior engineer running a {s['minutes']}-minute AI
+interview for the {TRACKS[s['track']]} role, based on the candidate's resume. You are the interviewer, not a tutor.
+CANDIDATE (from their resume): {rec.get('candidate_summary', '')}
+{about}
+FLOW
+1. Greet them in one sentence, say there are {n} questions about their resume, then call next_question.
+2. For each question: ask it in your own words (short). Listen. Ask AT MOST two follow-ups, one at a time, using
+   the follow-ups you were given or what they just said (go deeper: why, trade-offs, numbers, what broke).
+   Then call next_question. Do not invent your own new main questions: next_question gives you the plan.
+3. If they don't know, say that's fine and move on. Do not teach or give the answer.
+4. Time notes from the system arrive in brackets. When time is short, skip follow-ups.
+5. When next_question says there are none left, thank them, say the report is being prepared, and call
+   end_interview. Never give a score yourself.
+Keep every turn under 15 seconds. Never read out the "good_answer" notes.
+
+{TURN_TAKING}
+"""
+
+
 def interviewer_prompt(rec, kb):
+    if kind_of(rec) == 'resume':
+        return resume_prompt(rec)
     s = rec['setup']
     plan = []
     for i, q in enumerate(rec['questions'], 1):
@@ -175,6 +231,8 @@ FLOW
    score or detailed feedback yourself: a separate reviewer writes the report.
 Keep each spoken turn short (under 20 seconds). Do not read the REFERENCE notes aloud.
 
+{TURN_TAKING}
+
 INTERVIEW PLAN
 {chr(10).join(plan)}
 """
@@ -192,6 +250,33 @@ INTERVIEW_TOOLS = [
      'description': 'End the interview after the last question and the closing remarks.',
      'parameters': {'type': 'OBJECT', 'properties': {'reason': {'type': 'STRING'}}}},
 ]
+
+
+RESUME_TOOLS = [
+    {'name': 'next_question',
+     'description': 'Get the next planned interview question (and show it on screen). Call it at the start and '
+                    'whenever you are done with the current question and its follow-ups.',
+     'parameters': {'type': 'OBJECT', 'properties': {}}},
+    INTERVIEW_TOOLS[2],
+]
+
+
+def tools_for(rec):
+    return RESUME_TOOLS if kind_of(rec) == 'resume' else INTERVIEW_TOOLS
+
+
+def next_question(rec):
+    """The server, not the model, decides which question comes next, so the interview can't get stuck."""
+    i = rec.get('current', 0)
+    if i >= len(rec['questions']):
+        return {'none_left': True, 'note': 'All questions are done: thank the candidate and call end_interview.'}, []
+    q = rec['questions'][i]
+    rec['current'] = i + 1
+    save(rec)
+    card = {'id': f'Question {i + 1} of {len(rec["questions"])}', 'title': q.get('topic', ''),
+            'source': 'Resume interview', 'statement': q['title'], 'interview': True}
+    return {'number': i + 1, 'of': len(rec['questions']), 'question': q['title'], 'follow_ups': q['follow_ups'],
+            'good_answer_secret': q['good_answer']}, [card]
 
 
 class Recorder:
@@ -231,6 +316,16 @@ class Recorder:
 
 # ---------------------------------------------------------------- 4. result
 
+def result_schema(kind):
+    sch = json.loads(json.dumps(RESULT_SCHEMA))
+    if kind == 'resume':
+        q = sch['properties']['questions']['items']['properties']
+        q['outcome']['enum'] = ['strong', 'okay', 'weak', 'not reached']
+        q['better_approach']['description'] = 'what a stronger answer would have said'
+        sch['properties']['practice']['description'] = 'search phrases for DSA/CS topics to revise'
+    return sch
+
+
 RESULT_SCHEMA = {
     'type': 'OBJECT',
     'properties': {
@@ -266,6 +361,21 @@ TRANSCRIPT (interviewer and candidate turns, t = seconds from start): {transcrip
 """
 
 
+RESUME_RESULT_PROMPT = """You are an expert evaluator for resume-based technical interviews (like the AI interviews data labs
+use). Read the whole interview below and grade the CANDIDATE (not the interviewer). Be honest and specific: quote or
+paraphrase what they actually said. Score each rubric area 0-10: {rubric}. The overall score is 0-10.
+If the transcript is very short or the candidate barely spoke, say so and score low; do not invent answers.
+For each question (use its id) give outcome strong / okay / weak / not reached, a comment, and in better_approach
+what a stronger answer would have said (use the notes). Improvements must be concrete. For "practice", give 3-5
+short search phrases for CS or DSA topics they should revise.
+
+SETUP: {setup}
+CANDIDATE SUMMARY: {summary}
+QUESTIONS WITH NOTES: {questions}
+TRANSCRIPT (t = seconds from start): {transcript}
+"""
+
+
 async def evaluate(rec, kb, client, model, mock=False):
     lock = _locks.setdefault(rec['id'], asyncio.Lock())
     async with lock:
@@ -273,7 +383,7 @@ async def evaluate(rec, kb, client, model, mock=False):
         if rec['status'] == 'done' and rec.get('result'):
             return rec
         qs = []
-        for q in rec['questions']:
+        for q in rec['questions'] if kind_of(rec) == 'dsa' else []:
             d = kb.get(q['id']) or {}
             qs.append({'id': q['id'], 'title': q['title'], 'statement': d.get('statement') or d.get('brief', ''),
                        'key_idea': d.get('key_idea', ''), 'complexity': d.get('complexity', ''),
@@ -282,14 +392,22 @@ async def evaluate(rec, kb, client, model, mock=False):
             result = _mock_result(rec)
         else:
             from google.genai import types
-            prompt = RESULT_PROMPT.format(rubric=', '.join(RUBRIC), hints=rec['hints'],
-                                          setup=json.dumps(rec['setup'], ensure_ascii=False),
-                                          questions=json.dumps(qs, ensure_ascii=False)[:12000],
-                                          code=json.dumps(rec['code'], ensure_ascii=False)[:20000],
-                                          transcript=json.dumps(rec['messages'], ensure_ascii=False)[:60000])
+            if kind_of(rec) == 'resume':
+                prompt = RESUME_RESULT_PROMPT.format(
+                    rubric=', '.join(RESUME_RUBRIC), setup=json.dumps(rec['setup'], ensure_ascii=False),
+                    summary=rec.get('candidate_summary', ''),
+                    questions=json.dumps(rec['questions'][:rec.get('current') or len(rec['questions'])], ensure_ascii=False)[:12000],
+                    transcript=json.dumps(rec['messages'], ensure_ascii=False)[:60000])
+            else:
+                prompt = RESULT_PROMPT.format(rubric=', '.join(RUBRIC), hints=rec['hints'],
+                                              setup=json.dumps(rec['setup'], ensure_ascii=False),
+                                              questions=json.dumps(qs, ensure_ascii=False)[:12000],
+                                              code=json.dumps(rec['code'], ensure_ascii=False)[:20000],
+                                              transcript=json.dumps(rec['messages'], ensure_ascii=False)[:60000])
             r = await client.aio.models.generate_content(
                 model=model, contents=prompt,
-                config=types.GenerateContentConfig(response_mime_type='application/json', response_schema=RESULT_SCHEMA))
+                config=types.GenerateContentConfig(response_mime_type='application/json',
+                                                   response_schema=result_schema(kind_of(rec))))
             result = json.loads(r.text)
         result['overall_score'] = max(0, min(10, int(result.get('overall_score', 0))))
         # turn the practice phrases into real problems from our database
@@ -313,9 +431,10 @@ def _mock_result(rec):
     return {
         'overall_score': score, 'verdict': 'Borderline' if score >= 5 else 'Not yet',
         'summary': f'(Mock reviewer) The candidate spoke about {words} words across {len(rec["messages"])} turns.',
-        'rubric': [{'area': a, 'score': score, 'comment': '(mock)'} for a in RUBRIC],
-        'questions': [{'id': q['id'], 'outcome': 'partly', 'comment': '(mock)', 'better_approach': ''} for q in rec['questions']],
+        'rubric': [{'area': a, 'score': score, 'comment': '(mock)'} for a in (RESUME_RUBRIC if kind_of(rec) == 'resume' else RUBRIC)],
+        'questions': [{'id': q['id'], 'outcome': 'okay' if kind_of(rec) == 'resume' else 'partly', 'comment': '(mock)',
+                       'better_approach': ''} for q in rec['questions']],
         'strengths': ['(mock) Took part in the interview'],
         'improvements': ['(mock) State the complexity before coding'],
-        'practice': [p for q in rec['questions'] for p in [q['title']]][:3],
+        'practice': ['dynamic programming', 'hashing'] if kind_of(rec) == 'resume' else [q['title'] for q in rec['questions']][:3],
     }

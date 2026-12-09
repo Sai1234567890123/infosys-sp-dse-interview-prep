@@ -53,25 +53,67 @@
     </div>
 
     <div class="panel interview" id="ivPanel">
-      <div class="row ivhead"><b>Mock interview</b><span class="muted small">Set up → live interview → end → scored report</span></div>
-      <form id="ivSetup">
+      <div class="row ivhead"><b>Interview practice</b><span class="muted small">Resume → roast / improve / AI interview, or an Infosys DSA mock</span></div>
+      <div class="ivtabs" role="tablist">
+        <button type="button" data-kind="resume" class="on" role="tab">From my resume</button>
+        <button type="button" data-kind="dsa" role="tab">Infosys DSA questions</button>
+      </div>
+
+      <div id="resumeBox">
+        <label class="drop" id="drop" tabindex="0">
+          <input type="file" id="resFile" accept="application/pdf,.pdf,.txt,text/plain" hidden>
+          <b>Drop your resume here (PDF)</b><span class="small muted">or click to choose a file · stored in your private bucket</span>
+        </label>
+        <details id="resPasteWrap"><summary class="small">or paste it as text</summary>
+          <textarea id="resText" rows="5" placeholder="Paste your resume text"></textarea>
+          <button type="button" id="resPaste">Use this text</button>
+        </details>
+        <div id="resLoaded" hidden>
+          <div class="row"><span id="resName" class="small"></span><button type="button" class="link small" id="resRemove">Delete it</button><button type="button" class="link small" id="resReplace">Use another</button></div>
+          <div class="choices">
+            <button type="button" id="resRoast">Roast my resume</button>
+            <button type="button" id="resImprove">Improve my resume</button>
+            <button type="button" id="resInterview" class="primary">AI interview on my resume</button>
+          </div>
+        </div>
+        <span id="resMsg" class="small muted"></span>
+      </div>
+
+      <form id="ivSetup" hidden>
         <div class="row">
           <label>Role <select id="ivTrack"><option value="SP">Specialist Programmer (SP)</option><option value="DSE">Digital Specialist Engineer (DSE)</option></select></label>
-          <label>Level <select id="ivLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
+          <label class="dsa-only">Level <select id="ivLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label>
         </div>
         <div class="row">
-          <label>Questions <select id="ivN"><option>1</option><option selected>2</option><option>3</option></select></label>
-          <label>Length <select id="ivMin"><option value="15">15 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
+          <label>Questions <select id="ivN"></select></label>
+          <label>Length <select id="ivMin"><option value="15">15 min</option><option value="20">20 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
         </div>
-        <label>Topics (optional, comma separated) <input id="ivTopics" placeholder="e.g. DP, greedy, binary search"></label>
-        <label>About you (optional: projects, skills, resume summary) <textarea id="ivAbout" rows="3" placeholder="The interviewer asks one question about this at the start"></textarea></label>
-        <div class="row"><button class="primary" id="ivStart">Start interview</button><span id="ivMsg" class="small muted"></span></div>
+        <label class="dsa-only">Topics (optional, comma separated) <input id="ivTopics" placeholder="e.g. DP, greedy, binary search"></label>
+        <label>Anything else the interviewer should know (optional) <textarea id="ivAbout" rows="2" placeholder="e.g. target role, the project you want to be asked about"></textarea></label>
+        <div class="row"><button class="primary" id="ivStart">Next: check mic and camera</button><span id="ivMsg" class="small muted"></span></div>
       </form>
+
+      <div id="ivCheck" hidden>
+        <b>Before you join</b>
+        <div class="checks">
+          <div class="ck"><span>Microphone</span><span id="ckMic" class="small muted">say something…</span><div class="meter"><div id="ckLevel"></div></div></div>
+          <div class="ck"><span>Speakers</span><button type="button" id="ckBeep">Play a test sound</button></div>
+          <div class="ck"><span>Camera <span class="small muted">(optional, never leaves your device)</span></span><button type="button" id="ckCam">Turn camera on</button></div>
+        </div>
+        <p class="muted small">Use headphones. Take your time to think: the interviewer waits through pauses. Press <b>Done answering</b> when you finish an answer, or <b>Next question</b> to move on.</p>
+        <div class="row"><button type="button" class="primary" id="ivJoin">Join interview</button><button type="button" id="ivBack">Back</button><span id="ivPrep" class="small muted"></span></div>
+      </div>
+
       <div id="ivLive" hidden>
         <div class="row"><span class="pill live" id="ivClock">--:--</span><span id="ivQs" class="small"></span></div>
-        <div class="row"><button id="ivEnd" class="primary stop" type="button">End interview and get my report</button></div>
-        <p class="muted small">Answer out loud. Send code with the code box below; the interviewer reads it.</p>
+        <div class="row">
+          <button type="button" id="ivDone">Done answering</button>
+          <button type="button" id="ivNext">Next question</button>
+          <button id="ivEnd" class="primary stop" type="button">End interview and get my report</button>
+        </div>
+        <p class="muted small" id="ivLiveTip">Answer out loud.</p>
       </div>
+      <video id="selfView" muted playsinline autoplay hidden></video>
       <details id="ivHistWrap"><summary>Past interviews</summary><ul id="ivHist" class="ivhist"></ul></details>
     </div>
 

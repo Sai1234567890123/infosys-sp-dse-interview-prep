@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 
 from kb import KB
 from prompts import system_prompt, TOOLS, LANGS
-import interviews
+import interviews, resumes
 
 log = logging.getLogger('coach')
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
@@ -147,12 +147,73 @@ def _get_interview(iid):
         raise HTTPException(404, 'interview not found')
 
 
+# ---------------------------------------------------------------- resumes: upload -> roast / improve / interview
+
+def _get_resume(rid):
+    try:
+        return resumes.load(rid)
+    except KeyError:
+        raise HTTPException(404, 'resume not found')
+
+
+@app.post('/api/resumes')
+async def upload_resume(request: Request, x_passcode: str | None = Header(None), x_filename: str | None = Header(None)):
+    """The file goes to the object store first (the private bucket), then its text is extracted."""
+    need(x_passcode)
+    data = await request.body()
+    try:
+        rec = resumes.create(data, x_filename, request.headers.get('content-type', ''))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return resumes.public(rec)
+
+
+@app.get('/api/resumes/{rid}')
+def get_resume(rid: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    return resumes.public(_get_resume(rid))
+
+
+@app.delete('/api/resumes/{rid}')
+def delete_resume(rid: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    _get_resume(rid)
+    resumes.delete(rid)
+    return {'deleted': rid}
+
+
+@app.post('/api/resumes/{rid}/{action}')
+async def resume_action(rid: str, action: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    if action not in ('roast', 'improve'):
+        raise HTTPException(404, 'unknown action')
+    rec = _get_resume(rid)
+    fn = resumes.roast if action == 'roast' else resumes.improve
+    try:
+        return await fn(rec, None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK)
+    except Exception as e:
+        log.exception('resume %s failed', action)
+        raise HTTPException(502, f'Neon could not {action} the resume: {type(e).__name__}: {e}'[:400])
+
+
 @app.post('/api/interviews')
 async def create_interview(request: Request, x_passcode: str | None = Header(None)):
-    """Step 1 (pre-interview): save the candidate's setup and pick the questions."""
+    """Step 1 (pre-interview): save the setup and plan the questions (from our DSA database, or from the resume)."""
     need(x_passcode)
-    rec = interviews.create(kb, await request.json())
-    return {'id': rec['id'], 'setup': rec['setup'], 'questions': [q['title'] for q in rec['questions']]}
+    body = await request.json()
+    setup = interviews.clean_setup(body)
+    plan, rid = None, None
+    if setup['kind'] == 'resume':
+        res = _get_resume(body.get('resume_id', ''))
+        rid = res['id']
+        try:
+            plan = await resumes.plan_interview(res, setup['questions'], interviews.TRACKS[setup['track']], setup['about'],
+                                                None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK)
+        except Exception as e:
+            log.exception('interview plan failed')
+            raise HTTPException(502, f'Could not plan the interview: {type(e).__name__}: {e}'[:400])
+    rec = interviews.create(kb, setup, plan, rid)
+    return {'id': rec['id'], 'kind': rec['kind'], 'setup': rec['setup'], 'questions': [q['title'] for q in rec['questions']]}
 
 
 @app.get('/api/interviews')
@@ -166,9 +227,13 @@ def get_interview(iid: str, x_passcode: str | None = Header(None)):
     need(x_passcode)
     rec = _get_interview(iid)
     out = {k: rec[k] for k in ('id', 'created', 'status', 'setup', 'messages', 'code', 'hints', 'started', 'ended', 'result')}
+    out['kind'] = interviews.kind_of(rec)
     # the questions' notes are only shown once the interview is over
-    out['questions'] = [kb.card(kb.get(q['id'])) if rec['status'] == 'done' and kb.get(q['id']) else
-                        {'id': q['id'], 'title': q['title']} for q in rec['questions']]
+    if out['kind'] == 'resume':
+        out['questions'] = [{'id': q['id'], 'title': q['title']} for q in rec['questions']]
+    else:
+        out['questions'] = [kb.card(kb.get(q['id'])) if rec['status'] == 'done' and kb.get(q['id']) else
+                            {'id': q['id'], 'title': q['title']} for q in rec['questions']]
     return out
 
 
@@ -227,6 +292,9 @@ def interview_tool(name, args, recorder):
         if not d or d['id'] not in ids:
             return {'error': f'Use one of the planned ids: {sorted(ids)}'}, []
         return {'shown': d['id']}, [interviews.public_question(d)]
+    if name == 'next_question':
+        recorder.flush(force_save=True)
+        return interviews.next_question(recorder.rec)
     if name == 'record_hint':
         recorder.hint(args)
         return {'recorded': True, 'hints_so_far': recorder.rec['hints']}, []
@@ -300,8 +368,15 @@ async def ask_neon(question, code=None, problem_id=None):
 
 def live_config(model, mode, speed, handle, lang='en', interview=None):
     from google.genai import types
+    vad = None
     if interview:
-        tools = [dict(t) for t in interviews.INTERVIEW_TOOLS] + [dict(t) for t in TOOLS if t['name'] == 'ask_neon']
+        tools = [dict(t) for t in interviews.tools_for(interview)]
+        if interviews.kind_of(interview) == 'dsa':
+            tools += [dict(t) for t in TOOLS if t['name'] == 'ask_neon']
+        # Turn-taking: candidates pause to think, so wait longer before treating silence as the end of an answer
+        vad = types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(
+            end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+            silence_duration_ms=int(os.environ.get('INTERVIEW_SILENCE_MS', '1500'))))
         instruction = interviews.interviewer_prompt(interview, kb) + ('\n' + LANGS[lang] if LANGS.get(lang) else '')
     else:
         tools = [dict(t) for t in TOOLS]
@@ -313,6 +388,7 @@ def live_config(model, mode, speed, handle, lang='en', interview=None):
         response_modalities=['AUDIO'],
         system_instruction=instruction,
         tools=[{'function_declarations': tools}],
+        realtime_input_config=vad,
         speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
             prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE))),
         input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -359,7 +435,7 @@ async def ws_endpoint(ws: WebSocket):
     if MOCK:
         from mock_live import run_mock
         try:
-            await run_mock(ws, run_tool, focus, recorder=recorder, kb=kb)
+            await run_mock(ws, run_tool, focus, recorder=recorder, kb=kb, interview_tool=interview_tool)
         finally:
             if recorder:
                 recorder.flush(force_save=True)
@@ -406,7 +482,7 @@ async def pump(ws, session, model, recorder=None):
                 text = await ask_neon(args.get('question', ''), args.get('code'), args.get('problem_id'))
                 await ws.send_json({'type': 'neon', 'question': args.get('question', ''), 'text': text})
                 result, cards = {'answer': text[:12000]}, []
-            elif fc.name in ('show_question', 'record_hint', 'end_interview'):
+            elif fc.name in ('show_question', 'record_hint', 'end_interview', 'next_question'):
                 result, cards = interview_tool(fc.name, args, recorder)
                 if fc.name == 'end_interview':
                     await ws.send_json({'type': 'interview_over', 'reason': args.get('reason', '')})
@@ -456,6 +532,13 @@ async def pump(ws, session, model, recorder=None):
                     d = kb.get(m['id'])
                     await session.send_realtime_input(text=f'(I just opened problem {d["id"]} "{d.get("title", "")}" on my screen. '
                                                            f'Call get_problem for it and coach me on it.)')
+                elif m.get('type') == 'nudge' and recorder:
+                    # buttons on the interview screen, so the candidate is never stuck waiting
+                    if m.get('what') == 'next':
+                        await session.send_realtime_input(text='(The candidate pressed Next question.)')
+                    else:
+                        await session.send_realtime_input(audio_stream_end=True)
+                        await session.send_realtime_input(text='(The candidate finished answering.)')
                 elif m.get('type') == 'audio_end':
                     await session.send_realtime_input(audio_stream_end=True)
 
