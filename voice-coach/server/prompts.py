@@ -37,7 +37,18 @@ them out of 10 on understanding, approach, complexity and communication, and say
 }
 
 
-def system_prompt(mode, speed, kb):
+LANGS = {
+    'en': '',
+    'te': ("LANGUAGE: Speak to the user in Telugu (తెలుగు), in a natural, friendly spoken style. Keep standard "
+           "programming terms in English as Indian students say them (array, DP, binary search, time complexity, "
+           "test case, edge case, O of n log n). Text on screen (show_on_screen, code, problem ids) stays in English. "
+           "If the user switches to English, you may follow them.\n"),
+    'te-en': ("LANGUAGE: Speak in a natural mix of Telugu and English (Tenglish), the way a Telugu tutor explains "
+              "coding to students: Telugu sentences with English technical words. Code and text on screen stay in English.\n"),
+}
+
+
+def system_prompt(mode, speed, kb, lang='en'):
     shortcut = next((p['text'] for p in kb.playbook if p['title'].lower().startswith('shortcut table')), '')
     tactics = next((p['text'] for p in kb.playbook if p['title'].lower().startswith('exam-day tactics')), '')
     paper = next((p['text'] for p in kb.playbook if p['title'].lower().startswith('what the 2026 papers')), '')
@@ -92,7 +103,7 @@ SHORTCUT TABLE (statement cue -> pattern -> first move):
 
 EXAM-DAY TACTICS:
 {tactics[:2000]}
-"""
+""" + ('\n' + LANGS[lang] if LANGS.get(lang) else '')
 
 
 TOOLS = [

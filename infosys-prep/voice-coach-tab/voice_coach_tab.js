@@ -42,6 +42,14 @@
   const hostInput = g('vc-host');
   const passInput = g('vc-pass');
   const modeSel = g('vc-mode');
+  const langSel = g('vc-lang');
+  if (langSel) {
+    langSel.value = store.get('lang', 'en') || 'en';
+    langSel.addEventListener('change', () => {
+      store.set('lang', langSel.value);
+      if (wantLive) appendLine('sys', 'Language changed. Press Stop, then Start talking again to use it.');
+    });
+  }
   const statusEl = g('vc-status');
   const kbBadge = g('vc-kb-badge');
   const talkBtn = g('vc-talk');
@@ -236,6 +244,7 @@
       ws.send(JSON.stringify({
         passcode: passInput.value,
         mode: modeSel.value,
+        lang: langSel ? langSel.value : 'en',
         speed: String(speed),
         resume: resumeHandle,
         focus: pendingFocus,

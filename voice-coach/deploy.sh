@@ -97,12 +97,29 @@ if [ -d "../infosys-prep/website" ]; then
   cp ../infosys-prep/website/cloud_db*.json guide/ 2>/dev/null || true
 fi
 
+# Mock interview records (transcripts and reports) live in a Cloud Storage bucket mounted into the
+# service, so your interview history survives restarts. Only the service account can read it.
+IV_BUCKET="${IV_BUCKET:-${PROJECT}-voice-coach-interviews}"
+if ! gcloud storage buckets describe "gs://$IV_BUCKET" >/dev/null 2>&1; then
+  echo "==> Creating private bucket gs://$IV_BUCKET for interview history"
+  gcloud storage buckets create "gs://$IV_BUCKET" --location="$REGION" --uniform-bucket-level-access \
+    --public-access-prevention >/dev/null
+fi
+gcloud storage buckets add-iam-policy-binding "gs://$IV_BUCKET" --member="serviceAccount:$SA" \
+  --role=roles/storage.objectAdmin >/dev/null 2>&1 || echo "    could not grant bucket access (ask the project owner)"
+VOLUME_FLAGS=()
+if ! gcloud run services describe "$SERVICE" --region "$REGION" --format=json 2>/dev/null | grep -q '"name": "interviews"'; then
+  VOLUME_FLAGS=(--add-volume "name=interviews,type=cloud-storage,bucket=$IV_BUCKET" \
+                --add-volume-mount "volume=interviews,mount-path=/data/interviews")
+fi
+
 echo "==> Building and deploying (3 to 5 minutes)"
 gcloud run deploy "$SERVICE" --source . --region "$REGION" --allow-unauthenticated --quiet \
   --memory 1Gi --cpu 1 --timeout 3600 --session-affinity --min-instances 0 --max-instances 2 \
+  --execution-environment gen2 "${VOLUME_FLAGS[@]}" \
   --set-secrets GEMINI_API_KEY=voice-coach-gemini-key:latest,APP_PASSCODE=voice-coach-passcode:latest \
-  --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_LOCATION=$LIVE_LOC@NEON_LOCATION=$NEON_LOC@LIVE_MODELS=$LIVE_M@NEON_MODEL=$NEON_M"
+  --set-env-vars "^@^GOOGLE_CLOUD_PROJECT=$PROJECT@USE_VERTEX=$USE_VERTEX@GOOGLE_CLOUD_LOCATION=$LIVE_LOC@NEON_LOCATION=$NEON_LOC@LIVE_MODELS=$LIVE_M@NEON_MODEL=$NEON_M@INTERVIEW_DIR=/data/interviews"
 
 URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')
 echo
-echo "Done. Open $URL , type your passcode, press 'Check models', then 'Start talking'."
+echo "Done. Open $URL , type your passcode, press 'Check models', then 'Start talking' or set up a mock interview."

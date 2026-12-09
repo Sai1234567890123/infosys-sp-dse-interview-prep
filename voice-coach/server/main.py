@@ -17,17 +17,19 @@ Settings (environment variables):
   APP_PASSCODE           required passcode so strangers can't spend your credits
   VOICE_NAME             prebuilt voice name (default Puck)
   MOCK_LIVE=1            fake model for local testing without any Google account
+  INTERVIEW_DIR          where mock-interview records are kept (deploy.sh mounts a Cloud Storage bucket)
 """
 import asyncio, json, logging, os, hmac, time
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Header, HTTPException
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from kb import KB
-from prompts import system_prompt, TOOLS
+from prompts import system_prompt, TOOLS, LANGS
+import interviews, resumes
 
 log = logging.getLogger('coach')
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
@@ -131,6 +133,123 @@ async def check_models(x_passcode: str | None = Header(None)):
     return {'backend': backend, 'results': out}
 
 
+# ---------------------------------------------------------------- mock interviews
+
+def need(code):
+    if not check(code):
+        raise HTTPException(401, 'wrong passcode')
+
+
+def _get_interview(iid):
+    try:
+        return interviews.load(iid)
+    except KeyError:
+        raise HTTPException(404, 'interview not found')
+
+
+# ---------------------------------------------------------------- resumes: upload -> roast / improve / interview
+
+def _get_resume(rid):
+    try:
+        return resumes.load(rid)
+    except KeyError:
+        raise HTTPException(404, 'resume not found')
+
+
+@app.post('/api/resumes')
+async def upload_resume(request: Request, x_passcode: str | None = Header(None), x_filename: str | None = Header(None)):
+    """The file goes to the object store first (the private bucket), then its text is extracted."""
+    need(x_passcode)
+    data = await request.body()
+    try:
+        rec = resumes.create(data, x_filename, request.headers.get('content-type', ''))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return resumes.public(rec)
+
+
+@app.get('/api/resumes/{rid}')
+def get_resume(rid: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    return resumes.public(_get_resume(rid))
+
+
+@app.delete('/api/resumes/{rid}')
+def delete_resume(rid: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    _get_resume(rid)
+    resumes.delete(rid)
+    return {'deleted': rid}
+
+
+@app.post('/api/resumes/{rid}/{action}')
+async def resume_action(rid: str, action: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    if action not in ('roast', 'improve'):
+        raise HTTPException(404, 'unknown action')
+    rec = _get_resume(rid)
+    fn = resumes.roast if action == 'roast' else resumes.improve
+    try:
+        return await fn(rec, None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK)
+    except Exception as e:
+        log.exception('resume %s failed', action)
+        raise HTTPException(502, f'Neon could not {action} the resume: {type(e).__name__}: {e}'[:400])
+
+
+@app.post('/api/interviews')
+async def create_interview(request: Request, x_passcode: str | None = Header(None)):
+    """Step 1 (pre-interview): save the setup and plan the questions (from our DSA database, or from the resume)."""
+    need(x_passcode)
+    body = await request.json()
+    setup = interviews.clean_setup(body)
+    plan, rid = None, None
+    if setup['kind'] == 'resume':
+        res = _get_resume(body.get('resume_id', ''))
+        rid = res['id']
+        try:
+            plan = await resumes.plan_interview(res, setup['questions'], interviews.TRACKS[setup['track']], setup['about'],
+                                                None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK)
+        except Exception as e:
+            log.exception('interview plan failed')
+            raise HTTPException(502, f'Could not plan the interview: {type(e).__name__}: {e}'[:400])
+    rec = interviews.create(kb, setup, plan, rid)
+    return {'id': rec['id'], 'kind': rec['kind'], 'setup': rec['setup'], 'questions': [q['title'] for q in rec['questions']]}
+
+
+@app.get('/api/interviews')
+def list_interviews(x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    return interviews.history()
+
+
+@app.get('/api/interviews/{iid}')
+def get_interview(iid: str, x_passcode: str | None = Header(None)):
+    need(x_passcode)
+    rec = _get_interview(iid)
+    out = {k: rec[k] for k in ('id', 'created', 'status', 'setup', 'messages', 'code', 'hints', 'started', 'ended', 'result')}
+    out['kind'] = interviews.kind_of(rec)
+    # the questions' notes are only shown once the interview is over
+    if out['kind'] == 'resume':
+        out['questions'] = [{'id': q['id'], 'title': q['title']} for q in rec['questions']]
+    else:
+        out['questions'] = [kb.card(kb.get(q['id'])) if rec['status'] == 'done' and kb.get(q['id']) else
+                            {'id': q['id'], 'title': q['title']} for q in rec['questions']]
+    return out
+
+
+@app.post('/api/interviews/{iid}/end')
+async def end_interview(iid: str, x_passcode: str | None = Header(None)):
+    """Steps 3 and 4: close the interview and have a separate model grade the whole transcript."""
+    need(x_passcode)
+    rec = _get_interview(iid)
+    try:
+        rec = await interviews.evaluate(rec, kb, None if MOCK else make_client(NEON_LOCATION), NEON, mock=MOCK)
+    except Exception as e:
+        log.exception('evaluation failed')
+        raise HTTPException(502, f'Could not grade the interview: {type(e).__name__}: {e}'[:400])
+    return get_interview(iid, x_passcode)
+
+
 @app.get('/healthz')
 def health():
     return {'ok': True}
@@ -162,6 +281,29 @@ def run_tool(name, args, shown):
         cards = [{'id': 'Playbook', 'title': x['title'], 'source': 'Exam playbook', 'statement': x['text']} for x in secs[:1]]
         return {'sections': [{'title': x['title'], 'text': x['text'][:3500]} for x in secs]}, cards
     return {'error': f'unknown tool {name}'}, []
+
+
+def interview_tool(name, args, recorder):
+    if not recorder:
+        return {'error': 'not in an interview'}, []
+    if name == 'show_question':
+        ids = {q['id'] for q in recorder.rec['questions']}
+        d = kb.get(args.get('id', ''))
+        if not d or d['id'] not in ids:
+            return {'error': f'Use one of the planned ids: {sorted(ids)}'}, []
+        return {'shown': d['id']}, [interviews.public_question(d)]
+    if name == 'next_question':
+        recorder.flush(force_save=True)
+        return interviews.next_question(recorder.rec)
+    if name == 'record_hint':
+        recorder.hint(args)
+        return {'recorded': True, 'hints_so_far': recorder.rec['hints']}, []
+    if name == 'end_interview':
+        recorder.flush(force_save=True)
+        recorder.rec['ended'] = time.time()
+        interviews.save(recorder.rec)
+        return {'ok': True, 'note': 'Say a one-line goodbye. The report is being prepared.'}, []
+    return {'error': 'unknown'}, []
 
 
 # ---------------------------------------------------------------- live session
@@ -224,16 +366,29 @@ async def ask_neon(question, code=None, problem_id=None):
     return r.text or ''
 
 
-def live_config(model, mode, speed, handle):
+def live_config(model, mode, speed, handle, lang='en', interview=None):
     from google.genai import types
-    tools = [dict(t) for t in TOOLS]
+    vad = None
+    if interview:
+        tools = [dict(t) for t in interviews.tools_for(interview)]
+        if interviews.kind_of(interview) == 'dsa':
+            tools += [dict(t) for t in TOOLS if t['name'] == 'ask_neon']
+        # Turn-taking: candidates pause to think, so wait longer before treating silence as the end of an answer
+        vad = types.RealtimeInputConfig(automatic_activity_detection=types.AutomaticActivityDetection(
+            end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_LOW,
+            silence_duration_ms=int(os.environ.get('INTERVIEW_SILENCE_MS', '1500'))))
+        instruction = interviews.interviewer_prompt(interview, kb) + ('\n' + LANGS[lang] if LANGS.get(lang) else '')
+    else:
+        tools = [dict(t) for t in TOOLS]
+        instruction = system_prompt(mode, speed, kb, lang)
     for t in tools:
         if t['name'] == 'ask_neon':
             t['behavior'] = 'NON_BLOCKING'  # keep talking while Neon thinks
     return types.LiveConnectConfig(
         response_modalities=['AUDIO'],
-        system_instruction=system_prompt(mode, speed, kb),
+        system_instruction=instruction,
         tools=[{'function_declarations': tools}],
+        realtime_input_config=vad,
         speech_config=types.SpeechConfig(voice_config=types.VoiceConfig(
             prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE))),
         input_audio_transcription=types.AudioTranscriptionConfig(),
@@ -261,21 +416,42 @@ async def ws_endpoint(ws: WebSocket):
     handle = start.get('resume') or None
     focus = start.get('focus')
     model = start.get('model') if start.get('model') in MODELS else MODEL
-    log.info('session start mode=%s speed=%s resume=%s', mode, speed, bool(handle))
+    lang = start.get('lang') if start.get('lang') in ('en', 'te', 'te-en') else 'en'
+    interview = None
+    if start.get('interview'):
+        try:
+            interview = interviews.load(start['interview'])
+        except KeyError:
+            await ws.send_json({'type': 'error', 'text': 'Interview not found.', 'fatal': True})
+            await ws.close(code=4004)
+            return
+        if interview['status'] == 'done':
+            await ws.send_json({'type': 'error', 'text': 'This interview is already finished.', 'fatal': True})
+            await ws.close(code=4004)
+            return
+        mode, lang = 'interview', interview['setup'].get('lang', lang)
+    recorder = interviews.Recorder(interview) if interview else None
+    log.info('session start mode=%s speed=%s lang=%s resume=%s', mode, speed, lang, bool(handle))
     if MOCK:
         from mock_live import run_mock
-        await run_mock(ws, run_tool, focus)
+        try:
+            await run_mock(ws, run_tool, focus, recorder=recorder, kb=kb, interview_tool=interview_tool)
+        finally:
+            if recorder:
+                recorder.flush(force_save=True)
         return
     try:
         client = make_client(LOCATION)
-        async with client.aio.live.connect(model=model, config=live_config(model, mode, speed, handle)) as session:
-            await ws.send_json({'type': 'ready', 'model': model, 'neon': NEON})
-            if focus and kb.get(focus) and not handle:
+        async with client.aio.live.connect(model=model, config=live_config(model, mode, speed, handle, lang, interview)) as session:
+            await ws.send_json({'type': 'ready', 'model': model, 'neon': NEON, 'interview': bool(interview)})
+            if interview and not handle:
+                await session.send_realtime_input(text='(The candidate has joined the call. Start the interview.)')
+            elif focus and kb.get(focus) and not handle:
                 d = kb.get(focus)
                 await ws.send_json({'type': 'cards', 'items': [kb.card(d)]})
                 await session.send_realtime_input(text=f'(I have problem {d["id"]} "{d.get("title", "")}" open on my screen. '
                                                        f'Call get_problem for it, then start coaching me on it.)')
-            await pump(ws, session, model)
+            await pump(ws, session, model, recorder)
     except WebSocketDisconnect:
         pass
     except Exception as e:  # show the real reason (wrong model id, region, permission) to the user
@@ -285,9 +461,12 @@ async def ws_endpoint(ws: WebSocket):
             await ws.close(code=4002)
         except Exception:
             pass
+    finally:
+        if recorder:
+            recorder.flush(force_save=True)
 
 
-async def pump(ws, session, model):
+async def pump(ws, session, model, recorder=None):
     from google.genai import types
     shown, bg = set(), set()
     send_lock = asyncio.Lock()
@@ -303,6 +482,10 @@ async def pump(ws, session, model):
                 text = await ask_neon(args.get('question', ''), args.get('code'), args.get('problem_id'))
                 await ws.send_json({'type': 'neon', 'question': args.get('question', ''), 'text': text})
                 result, cards = {'answer': text[:12000]}, []
+            elif fc.name in ('show_question', 'record_hint', 'end_interview', 'next_question'):
+                result, cards = interview_tool(fc.name, args, recorder)
+                if fc.name == 'end_interview':
+                    await ws.send_json({'type': 'interview_over', 'reason': args.get('reason', '')})
             else:
                 result, cards = run_tool(fc.name, args, shown)
         except Exception as e:
@@ -331,7 +514,15 @@ async def pump(ws, session, model):
             elif msg.get('text'):
                 m = json.loads(msg['text'])
                 if m.get('type') == 'text' and m.get('text'):
+                    if recorder and not m['text'].startswith('(Time note'):
+                        recorder.add('you', m['text'])
+                        recorder.flush()
                     await session.send_realtime_input(text=m['text'])
+                elif m.get('type') == 'code' and m.get('text') and recorder:
+                    last_code['text'] = m['text'][:20000]
+                    recorder.code(m['text'], m.get('note') or '')
+                    await session.send_realtime_input(text='(The candidate sent this C++ code for the current question. '
+                                                           'Read it and continue the interview.)\n' + m['text'][:20000])
                 elif m.get('type') == 'code' and m.get('text'):
                     last_code['text'] = m['text'][:20000]
                     await session.send_realtime_input(text='(I pasted my C++ code. Call ask_neon to review it for bugs and '
@@ -341,6 +532,13 @@ async def pump(ws, session, model):
                     d = kb.get(m['id'])
                     await session.send_realtime_input(text=f'(I just opened problem {d["id"]} "{d.get("title", "")}" on my screen. '
                                                            f'Call get_problem for it and coach me on it.)')
+                elif m.get('type') == 'nudge' and recorder:
+                    # buttons on the interview screen, so the candidate is never stuck waiting
+                    if m.get('what') == 'next':
+                        await session.send_realtime_input(text='(The candidate pressed Next question.)')
+                    else:
+                        await session.send_realtime_input(audio_stream_end=True)
+                        await session.send_realtime_input(text='(The candidate finished answering.)')
                 elif m.get('type') == 'audio_end':
                     await session.send_realtime_input(audio_stream_end=True)
 
@@ -363,14 +561,20 @@ async def pump(ws, session, model):
                     await ws.send_json({'type': 'interrupted'})
                 if sc.input_transcription and sc.input_transcription.text:
                     await ws.send_json({'type': 'transcript', 'who': 'you', 'text': sc.input_transcription.text})
+                    if recorder:
+                        recorder.add('you', sc.input_transcription.text)
                 if sc.output_transcription and sc.output_transcription.text:
                     await ws.send_json({'type': 'transcript', 'who': 'coach', 'text': sc.output_transcription.text})
+                    if recorder:
+                        recorder.add('coach', sc.output_transcription.text)
                 if sc.model_turn:
                     for part in sc.model_turn.parts or []:
                         if part.inline_data and part.inline_data.data:
                             await ws.send_bytes(part.inline_data.data)
                 if sc.turn_complete:
                     await ws.send_json({'type': 'turn_complete'})
+                    if recorder:
+                        recorder.flush()
 
     tasks = [asyncio.create_task(upstream()), asyncio.create_task(downstream())]
     done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
