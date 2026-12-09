@@ -117,3 +117,32 @@ details summary { cursor: pointer; }
 .lkdraft:empty::before { content: 'Your words appear here as you speak…'; color: var(--muted); }
 #ivLive { display: flex; flex-direction: column; gap: 8px; }
 #ivLive .row { flex-wrap: wrap; }
+
+.seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.seg button.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.quote { margin: 4px 0; padding: 6px 10px; border-left: 3px solid var(--line); color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+.burns { padding-left: 22px; }
+.burns li { margin: 10px 0; }
+.burn { font-weight: 600; }
+.loading .terms { font: 600 18px/1.4 ui-monospace, Menlo, monospace; color: var(--accent); min-height: 1.4em; margin-top: 6px; }
+.improve-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 14px; align-items: start; }
+.sugglist { display: flex; flex-direction: column; gap: 10px; }
+.improve .sugg { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--line); border-radius: 10px; padding: 10px; cursor: pointer; }
+.improve .sugg.accepted { border-color: #18864b; }
+.improve .sugg.skipped { opacity: .55; }
+.improve .sugg .before, .improve .sugg .after { overflow-wrap: anywhere; }
+.previewside { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.sheet { background: #fff; color: #111; border: 1px solid var(--line); border-radius: 6px; padding: 22px; max-height: 70vh; overflow: auto; font: 13px/1.45 Arial, sans-serif; }
+.sheet h1 { font-size: 22px; margin: 0 0 4px; } .sheet h2 { font-size: 13px; text-transform: uppercase; margin: 12px 0 4px; }
+.sheet p, .sheet li { margin: 2px 0; overflow-wrap: anywhere; } .sheet ul { margin: 2px 0; padding-left: 18px; } .sheet .gap { height: 6px; }
+.sheet mark { background: #d8f5e3; border-radius: 3px; } .sheet mark.focus { background: #ffe58a; outline: 2px solid #f0b400; }
+.layout-modern h1 { border-top: 4px solid #258678; padding-top: 6px; } .layout-modern h2 { color: #258678; letter-spacing: .06em; }
+.layout-classic { font-family: Georgia, 'Times New Roman', serif; } .layout-classic h1 { text-align: center; } .layout-classic h2 { border-bottom: 1px solid #a6a39a; }
+.layout-compact { font-size: 11.5px; line-height: 1.3; } .layout-compact h1 { font-size: 17px; } .layout-compact h2 { margin: 6px 0 2px; }
+.endask { background: var(--bg); padding: 8px; border-radius: 8px; }
+#ckMicSel { max-width: 100%; grid-column: 1 / -1; }
+@media (max-width: 760px) { .improve-grid { grid-template-columns: 1fr; } .previewside { position: static; } }
+@media print {
+  body.printing-report header, body.printing-report .left, body.printing-report .search, body.printing-report #cards, body.printing-report .noprint { display: none !important; }
+  body.printing-report main { display: block; } body.printing-report .report { border: 0; box-shadow: none; }
+}

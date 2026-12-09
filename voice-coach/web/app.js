@@ -80,7 +80,8 @@
         await ctxOut.resume();
       }
       if (!micNode) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+        const dev = $('#ckMicSel') && $('#ckMicSel').value;
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, ...(dev ? { deviceId: { exact: dev } } : {}) } });
         const c = new AudioContext();
         try {
           await c.resume();
@@ -222,8 +223,10 @@
     document.querySelectorAll('.ivtabs button').forEach((b) => b.classList.toggle('on', b.dataset.kind === k));
     document.querySelectorAll('.dsa-only').forEach((x) => { x.hidden = k !== 'dsa'; });
     document.querySelectorAll('.res-only').forEach((x) => { x.hidden = k !== 'resume' || (x.classList.contains('lk-only') && !info.livekit); });
-    const opts = k === 'resume' ? [5, 6, 7, 8] : [1, 2, 3], def = k === 'resume' ? 7 : 2;
-    $('#ivN').replaceChildren(...opts.map((n) => { const o = document.createElement('option'); o.textContent = n; o.selected = n === def; return o; }));
+    $('#ivN').replaceChildren(...[1, 2, 3].map((n) => { const o = document.createElement('option'); o.textContent = n; o.selected = n === 2; return o; }));
+    const lengths = k === 'resume' ? [[15, '15 min · 5 questions'], [30, '30 min · 8 questions'], [45, '45 min · 12 questions']]
+      : [[15, '15 min'], [20, '20 min'], [30, '30 min'], [45, '45 min'], [60, '60 min']];
+    $('#ivMin').replaceChildren(...lengths.map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; o.selected = v === 30; return o; }));
     $('#ivCheck').hidden = true;
     $('#resumeBox').hidden = k !== 'resume';
     $('#ivSetup').hidden = k === 'resume';
@@ -266,12 +269,25 @@
     if (r.ok) setResume(await r.json()); else store.set('resume', '');
   })();
 
+  // loading screen that shows real words from the resume (as in Honu)
+  function loading(box, msg) {
+    const wrap = el('div', 'panel loading'); const m = el('div', null, msg); const t = el('div', 'terms');
+    wrap.append(m, t); box.replaceChildren(wrap);
+    const terms = (resume && resume.terms) || [];
+    let i = 0;
+    const tick = () => { if (!wrap.isConnected) return clearInterval(timer); if (terms.length) t.textContent = `Reading: ${terms[i++ % terms.length]}`; };
+    const timer = setInterval(tick, 900); tick();
+    return wrap;
+  }
   async function resumeAction(action) {
     if (!resume) return;
     const box = $('#ivResult');
-    box.replaceChildren(el('div', 'panel muted', action === 'roast' ? 'Roasting your resume…' : 'Reading your resume and writing suggestions… (up to a minute)'));
+    const wrap = loading(box, action === 'roast' ? 'Roasting your resume…' : 'Writing suggestions you can accept or skip… (up to a minute)');
     const r = await fetch(`/api/resumes/${resume.id}/${action}`, { method: 'POST', headers: headers() });
-    if (!r.ok) { box.firstChild.textContent = 'Failed: ' + await errText(r); return; }
+    if (!r.ok) {
+      wrap.replaceChildren(el('div', 'err', 'Failed: ' + await errText(r)));
+      const b = el('button', null, 'Try again'); b.type = 'button'; b.addEventListener('click', () => resumeAction(action)); wrap.appendChild(b); return;
+    }
     const d = await r.json();
     (action === 'roast' ? renderRoast : renderImprove)(d);
   }
@@ -279,54 +295,126 @@
   $('#resImprove').addEventListener('click', () => resumeAction('improve'));
   $('#resInterview').addEventListener('click', () => { $('#resumeBox').hidden = true; $('#ivSetup').hidden = false; });
 
+  const TONES = [['mild', 'Mild'], ['spicy', 'Spicy'], ['scorched', 'Scorched']];
   function renderRoast(d) {
     const box = el('article', 'panel report roast');
     box.appendChild(el('h2', null, 'Resume roast'));
-    const sc = el('div', 'score'); sc.append(el('span', 'big', `${d.score}/10`), el('span', 'verdict', d.headline)); box.appendChild(sc);
-    const ul = el('ul');
-    d.roasts.forEach((x) => { const li = el('li'); li.append(el('div', null, x.line), el('div', 'fix', 'Fix: ' + x.fix)); ul.appendChild(li); });
-    box.appendChild(ul);
+    let tone = store.get('tone', 'spicy');
+    const seg = el('div', 'seg'); seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', 'Roast tone');
+    const sc = el('div', 'score'); const verdict = el('span', 'verdict');
+    sc.append(el('span', 'big', `${d.score}/10`), verdict);
+    const ul = el('ol', 'burns');
+    function draw() {
+      seg.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === tone));
+      verdict.textContent = d.verdicts[tone];
+      ul.replaceChildren(...d.burns.map((x) => {
+        const li = el('li');
+        li.append(el('div', 'small muted', `${x.section} · line ${x.line}`), el('blockquote', 'quote', x.quote),
+          el('div', 'burn', x.burns[tone]), el('div', 'fix', 'Fix: ' + x.fix));
+        return li;
+      }));
+    }
+    TONES.forEach(([k, label]) => { const b = el('button', null, label); b.type = 'button'; b.dataset.t = k; b.addEventListener('click', () => { tone = k; store.set('tone', k); draw(); }); seg.appendChild(b); });
+    box.append(seg, sc, ul);
     if (d.good && d.good.length) { box.appendChild(el('h3', null, 'What is actually good')); const g = el('ul'); d.good.forEach((x) => g.appendChild(el('li', null, x))); box.appendChild(g); }
     const b = el('button', 'primary', 'Now improve it'); b.type = 'button'; b.addEventListener('click', () => resumeAction('improve')); box.appendChild(b);
+    draw();
     $('#ivResult').replaceChildren(box);
+  }
+
+  // ---- improve: accept / skip / undo, side-by-side preview with the edit highlighted, three layouts, PDF export
+  const LAYOUTS = [['modern', 'Modern'], ['classic', 'Classic'], ['compact', 'Compact']];
+  const SECTION_RE = /^(professional summary|summary|profile|career objective|objective|work experience|professional experience|experience|employment history|internships?|education|technical skills|skills|projects|academic projects|personal projects|certifications|achievements|awards|publications|positions of responsibility|extra-?curricular activities|volunteering|languages|interests|coding profiles)\b:?/i;
+  function compose(text, sugg, accepted) {
+    // apply accepted rewrites in order of position; every "before" is unique and they never overlap
+    const edits = sugg.map((x, i) => ({ ...x, i })).filter((x) => accepted.has(x.i)).sort((a, b) => a.offset - b.offset);
+    let out = '', cur = 0; const spans = [];
+    for (const x of edits) {
+      if (x.offset < cur) continue;
+      out += text.slice(cur, x.offset);
+      spans.push({ i: x.i, start: out.length, end: out.length + x.after.length });
+      out += x.after; cur = x.offset + x.before.length;
+    }
+    return { text: out + text.slice(cur), spans };
+  }
+  function resumeHtml(text, spans, focus) {
+    // escape, wrap accepted edits in <mark>, then lay out lines as name / section headings / text
+    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    let marked = '', cur = 0;
+    for (const sp of spans) {
+      marked += esc(text.slice(cur, sp.start)) + `\u0001${sp.i}\u0002` + esc(text.slice(sp.start, sp.end)) + '\u0003';
+      cur = sp.end;
+    }
+    marked += esc(text.slice(cur));
+    const lines = marked.split('\n');
+    const html = lines.map((raw, n) => {
+      const l = raw.trim();
+      const plain = l.replace(/\u0001\d+\u0002|\u0003/g, '');
+      if (!plain) return '<div class="gap"></div>';
+      const fixed = l.replace(/\u0001(\d+)\u0002/g, (_m, i) => `<mark data-i="${i}"${+i === focus ? ' class="focus"' : ''}>`).replace(/\u0003/g, '</mark>');
+      if (n === 0 && plain.length < 60 && plain.split(/\s+/).length <= 6) return `<h1>${fixed}</h1>`;
+      if (SECTION_RE.test(plain) && plain.length < 40) return `<h2>${fixed}</h2>`;
+      if (/^[•\-*▪●◦]\s*/.test(plain)) return `<li>${fixed.replace(/^[•\-*▪●◦]\s*/, '')}</li>`;
+      return `<p>${fixed}</p>`;
+    }).join('');
+    return html.replace(/(<li>.*?<\/li>)+/g, (m) => `<ul>${m}</ul>`);
   }
   function renderImprove(d) {
-    const box = el('article', 'panel report');
+    const key = 'vc-improve-' + resume.id, text = resume.text;
+    let saved = {}; try { saved = JSON.parse(sessionStorage.getItem(key)) || {}; } catch (e) { /* first visit */ }
+    const status = saved.status || {};  // i -> 'accepted' | 'skipped'
+    let layout = saved.layout || 'modern', focus = -1;
+    const persist = () => { try { sessionStorage.setItem(key, JSON.stringify({ status, layout })); } catch (e) { /* private mode */ } };
+    const box = el('article', 'panel report improve');
     box.appendChild(el('h2', null, 'Improve your resume'));
-    box.appendChild(el('div', 'muted small', 'Untick anything you don\'t want, fill in the [placeholders] with your real numbers, then export.'));
-    const checks = d.suggestions.map((x) => {
-      const row = el('label', 'sugg'); const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
-      row.append(cb, el('div', 'small muted', x.section), el('div', 'before', x.before.replace(/^[-*#\s]+/, '')), el('div', 'after', x.after.replace(/^[-*#\s]+/, '')), el('div', 'why', x.why));
-      box.appendChild(row); return cb;
-    });
-    if (!d.suggestions.length) box.appendChild(el('p', 'muted', 'No line-by-line changes this time.'));
-    if (d.missing && d.missing.length) { box.appendChild(el('h3', null, 'Add these yourself')); const ul = el('ul'); d.missing.forEach((x) => ul.appendChild(el('li', null, x))); box.appendChild(ul); }
-    const build = () => d.suggestions.reduce((md, x, i) => (checks[i].checked ? md.replace(x.before, x.after) : md), d.resume_markdown);
+    box.appendChild(el('div', 'muted small', 'Accept or skip each rewrite. Replace [placeholders] with your real numbers before you send it.'));
+    const grid = el('div', 'improve-grid'); const list = el('div', 'sugglist'); const side = el('div', 'previewside');
+    const segL = el('div', 'seg'); const sheet = el('div', 'sheet');
+    side.append(segL, sheet); grid.append(list, side); box.appendChild(grid);
+    const accepted = () => new Set(Object.keys(status).filter((k) => status[k] === 'accepted').map(Number));
+    function draw() {
+      list.replaceChildren(...d.suggestions.map((x, i) => {
+        const card = el('div', 'sugg ' + (status[i] || '')); card.dataset.i = i;
+        card.append(el('div', 'small muted', x.section), el('div', 'before', x.before), el('div', 'after', x.after), el('div', 'why', x.why));
+        const row = el('div', 'row');
+        const btn = (label, fn) => { const b = el('button', null, label); b.type = 'button'; b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); row.appendChild(b); };
+        if (status[i] === 'accepted') btn('Undo accept', () => { delete status[i]; persist(); draw(); });
+        else if (status[i] === 'skipped') btn('Undo skip', () => { delete status[i]; persist(); draw(); });
+        else { btn('Accept', () => { status[i] = 'accepted'; focus = i; persist(); draw(); }); btn('Skip', () => { status[i] = 'skipped'; persist(); draw(); }); }
+        card.appendChild(row);
+        card.addEventListener('click', () => { focus = i; draw(); });
+        return card;
+      }));
+      if (!d.suggestions.length) list.appendChild(el('p', 'muted', 'No rewrites this time: the wording already holds up.'));
+      if (d.missing && d.missing.length) { const h = el('h3', null, 'Add these yourself'); const ul = el('ul'); d.missing.forEach((x) => ul.appendChild(el('li', null, x))); list.append(h, ul); }
+      segL.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.l === layout));
+      const acc = accepted();
+      // "trying" a suggestion that isn't accepted yet: preview it highlighted without saving
+      if (focus >= 0 && !acc.has(focus) && status[focus] !== 'skipped') acc.add(focus);
+      const c = compose(text, d.suggestions, acc);
+      sheet.className = 'sheet layout-' + layout;
+      sheet.innerHTML = resumeHtml(c.text, c.spans, focus);
+      const f = sheet.querySelector('mark.focus'); if (f) f.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+    LAYOUTS.forEach(([k, label]) => { const b = el('button', null, label); b.type = 'button'; b.dataset.l = k; b.addEventListener('click', () => { layout = k; persist(); draw(); }); segL.appendChild(b); });
     const ex = el('div', 'export');
-    const dl = (name, text, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); };
     const mk = (t, f) => { const b = el('button', null, t); b.type = 'button'; b.addEventListener('click', f); ex.appendChild(b); };
-    mk('Download PDF', () => printResume(build()));
-    mk('Download Markdown', () => dl('resume.md', build(), 'text/markdown'));
-    mk('Download text', () => dl('resume.txt', build().replace(/^#+\s*/gm, '').replace(/\*\*/g, ''), 'text/plain'));
-    box.appendChild(el('h3', null, 'Export the updated resume')); box.appendChild(ex);
+    const finalText = () => compose(text, d.suggestions, accepted());
+    mk('Download PDF', () => { const c = finalText(); printResume(resumeHtml(c.text, [], -1), layout); });
+    mk('Download text', () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([finalText().text], { type: 'text/plain' })); a.download = 'resume.txt'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); });
+    side.appendChild(ex);
+    draw();
     $('#ivResult').replaceChildren(box);
   }
-  function mdToHtml(md) {
-    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
-    let html = '', inList = false;
-    md.split('\n').forEach((raw) => {
-      const l = raw.trimEnd(), m = l.match(/^(#{1,3})\s+(.*)/), li = l.match(/^\s*[-*]\s+(.*)/);
-      if (!li && inList) { html += '</ul>'; inList = false; }
-      if (m) html += `<h${m[1].length}>${esc(m[2])}</h${m[1].length}>`;
-      else if (li) { if (!inList) { html += '<ul>'; inList = true; } html += `<li>${esc(li[1])}</li>`; }
-      else if (l.trim()) html += `<p>${esc(l)}</p>`;
-    });
-    return html + (inList ? '</ul>' : '');
-  }
-  function printResume(md) {
+  const LAYOUT_CSS = {
+    modern: 'body{font:10.5pt/1.45 Arial,Helvetica,sans-serif}h1{font-size:21pt;margin:0 0 2px;border-top:4px solid #258678;padding-top:8px}h2{font-size:11pt;color:#258678;text-transform:uppercase;letter-spacing:.06em;margin:12px 0 4px}',
+    classic: 'body{font:11pt/1.45 Georgia,"Times New Roman",serif}h1{font-size:20pt;text-align:center;margin:0 0 4px}h2{font-size:11.5pt;text-transform:uppercase;border-bottom:1px solid #a6a39a;margin:14px 0 6px}',
+    compact: 'body{font:9.5pt/1.3 Arial,Helvetica,sans-serif}h1{font-size:16pt;margin:0}h2{font-size:10pt;text-transform:uppercase;margin:8px 0 2px}p,li{margin:1px 0}',
+  };
+  function printResume(html, layout) {
     const w = window.open('', '_blank');
-    if (!w) { line('err', 'Allow pop-ups to save the PDF, or use the Markdown download.'); return; }
-    w.document.write(`<!doctype html><title>Resume</title><style>body{font:11pt/1.4 Georgia,serif;max-width:760px;margin:24px auto;color:#111}h1{font-size:20pt;margin:0 0 4px}h2{font-size:12pt;text-transform:uppercase;border-bottom:1px solid #999;margin:14px 0 6px}h3{font-size:11pt;margin:8px 0 2px}ul{margin:2px 0 6px;padding-left:18px}p{margin:2px 0}@page{margin:14mm}</style>${mdToHtml(md)}`);
+    if (!w) { line('err', 'Allow pop-ups to save the PDF, or use the text download.'); return; }
+    w.document.write(`<!doctype html><title>Resume</title><style>body{max-width:760px;margin:24px auto;color:#111}ul{margin:2px 0 6px;padding-left:18px}p{margin:2px 0}.gap{height:6px}mark{background:none}@page{margin:14mm}${LAYOUT_CSS[layout] || LAYOUT_CSS.modern}</style>${html}`);
     w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
   }
 
@@ -337,7 +425,7 @@
     if (wantLive) { wantLive = false; setGo(false); if (ws) ws.close(); }
     const body = {
       kind, resume_id: resume ? resume.id : null, track: $('#ivTrack').value, level: $('#ivLevel').value, questions: +$('#ivN').value,
-      minutes: +$('#ivMin').value, topics: $('#ivTopics').value.split(',').map((x) => x.trim()).filter(Boolean), about: $('#ivAbout').value, lang: $('#lang').value,
+      minutes: +$('#ivMin').value, style: $('#ivStyle').value, topics: $('#ivTopics').value.split(',').map((x) => x.trim()).filter(Boolean), about: $('#ivAbout').value, lang: $('#lang').value,
     };
     pending = fetch('/api/interviews', { method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error(r.status === 401 ? 'Wrong passcode.' : await errText(r)))));
@@ -346,7 +434,18 @@
     $('#ivPrep').textContent = kind === 'resume' ? 'Writing questions from your resume…' : 'Picking your questions…';
     pending.then(() => { $('#ivPrep').textContent = 'Your questions are ready.'; }, (err) => { $('#ivPrep').textContent = 'Could not prepare: ' + err.message; });
     heardMic = false; $('#ckMic').textContent = 'say something…'; $('#ckMic').className = 'small muted';
-    try { await startAudio(); setMicOn(true); } catch (err) { $('#ckMic').textContent = 'Microphone blocked: ' + err.message; $('#ckMic').className = 'small err'; }
+    try { await startAudio(); setMicOn(true); await listMics(); } catch (err) { $('#ckMic').textContent = 'Microphone blocked: ' + err.message; $('#ckMic').className = 'small err'; }
+  });
+  async function listMics() {
+    const sel = $('#ckMicSel'), keep = sel.value || store.get('mic', '');
+    const mics = (await navigator.mediaDevices.enumerateDevices()).filter((x) => x.kind === 'audioinput');
+    sel.replaceChildren(...mics.map((m, i) => { const o = document.createElement('option'); o.value = m.deviceId; o.textContent = m.label || `Microphone ${i + 1}`; return o; }));
+    if (mics.some((m) => m.deviceId === keep)) sel.value = keep;
+    sel.hidden = mics.length < 2;
+  }
+  $('#ckMicSel').addEventListener('change', async () => {
+    store.set('mic', $('#ckMicSel').value); heardMic = false; $('#ckMic').textContent = 'say something…'; $('#ckMic').className = 'small muted';
+    stopAudio(); try { await startAudio(); setMicOn(true); } catch (err) { $('#ckMic').textContent = 'Microphone blocked: ' + err.message; }
   });
   $('#ivBack').addEventListener('click', () => { pending = null; stopCam(); stopAudio(); $('#ivCheck').hidden = true; $('#ivSetup').hidden = false; });
   $('#ckBeep').addEventListener('click', () => {
@@ -413,7 +512,8 @@
     room.on(L.RoomEvent.Disconnected, () => { if (iv && iv.lk) $('#lkState').textContent = 'Disconnected. End the interview to get feedback on the saved answers.'; });
     try {
       await room.connect(t.url, t.token);
-      await room.localParticipant.setMicrophoneEnabled(true);
+      const dev = $('#ckMicSel').value;
+      await room.localParticipant.setMicrophoneEnabled(true, dev ? { deviceId: dev } : undefined);
     } catch (err) { $('#lkState').textContent = 'Could not join the room: ' + err.message; return; }
     // wait for the worker to be ready, like Honu's setup screen
     const t0 = Date.now();
@@ -437,6 +537,7 @@
       case 'question':
         lk.index = m.index; lk.total = m.total; lk.seq = -1;
         $('#lkQuestion').textContent = m.text; $('#lkDraft').textContent = '';
+        $('#lkQuote').hidden = !m.quote; $('#lkQuote').textContent = m.quote ? 'From your resume: \u201c' + m.quote + '\u201d' : '';
         $('#lkProgress').textContent = `Question ${m.index + 1} of ${m.total}${m.topic ? ' · ' + m.topic : ''}`;
         line('coach', m.text); break;
       case 'draft':
@@ -461,7 +562,7 @@
     const res = await lkCall('vc.state');
     if (!res) return;
     const st = JSON.parse(res);
-    if (st.question) onLkEvent({ kind: 'question', index: st.index, total: st.total, text: st.question, topic: st.topic });
+    if (st.question) onLkEvent({ kind: 'question', index: st.index, total: st.total, text: st.question, topic: st.topic, quote: st.quote });
     if (st.draft) $('#lkDraft').textContent = st.draft;
   }
   $('#ivRepeat').addEventListener('click', () => lkCall('vc.repeat-question'));
@@ -499,13 +600,28 @@
     await getReport(id, true);
     status('Not connected'); loadHistory();
   }
-  $('#ivEnd').addEventListener('click', () => finishInterview());
+  $('#ivEnd').addEventListener('click', () => {
+    if (iv && iv.lk && $('#lkDraft').textContent.trim()) { $('#ivEndAsk').hidden = false; return; }  // offer to save the draft first
+    finishInterview();
+  });
+  $('#ivEndSave').addEventListener('click', async () => { $('#ivEndAsk').hidden = true; await lkCall('vc.finish-answer'); finishInterview(); });
+  $('#ivEndDrop').addEventListener('click', () => { $('#ivEndAsk').hidden = true; finishInterview(); });
+  $('#ivEndBack').addEventListener('click', () => { $('#ivEndAsk').hidden = true; });
+  window.addEventListener('beforeprint', () => document.querySelectorAll('.transcriptbox').forEach((x) => { x.open = true; }));
+  window.addEventListener('afterprint', () => document.body.classList.remove('printing-report'));
 
   async function getReport(id, end) {
     const box = $('#ivResult');
     box.replaceChildren(Object.assign(document.createElement('div'), { className: 'panel muted', textContent: 'Grading the whole interview… (up to a minute)' }));
     const r = await fetch(`/api/interviews/${id}${end ? '/end' : ''}`, { method: end ? 'POST' : 'GET', headers: headers() });
-    if (!r.ok) { box.firstChild.textContent = 'Could not get the report: ' + (await r.text()).slice(0, 300); return; }
+    if (!r.ok) {
+      // grading failed: still show the saved answers, and offer a retry (as in Honu)
+      box.firstChild.replaceChildren('Could not write the feedback: ' + (await errText(r)) + ' ');
+      const b = el('button', 'link', 'Retry feedback'); b.type = 'button'; b.addEventListener('click', () => getReport(id, true)); box.firstChild.appendChild(b);
+      const g = await fetch(`/api/interviews/${id}`, { headers: headers() });
+      if (g.ok) { const t = await g.json(); const det = el('div', 'panel'); det.appendChild(el('h3', null, 'Your answers so far')); t.messages.forEach((m) => det.appendChild(el('div', 'msg ' + (m.who === 'candidate' ? 'you' : 'coach'), m.text))); box.appendChild(det); }
+      return;
+    }
     const d = await r.json();
     if (d.status !== 'done') {
       box.firstChild.replaceChildren('This interview has no report yet. ');
@@ -520,7 +636,8 @@
     const when = new Date(d.created * 1000).toLocaleString();
     box.appendChild(el('h2', null, d.kind === 'resume' ? `Resume interview feedback · ${d.setup.track}` : `Interview report · ${d.setup.track} · ${d.setup.level}`));
     box.appendChild(el('div', 'muted small', `${when} · ${d.messages.length} turns · ${d.hints} hint(s)`));
-    const sc = el('div', 'score'); sc.append(el('span', 'big', `${res.overall_score}/10`), el('span', 'verdict', res.verdict)); box.appendChild(sc);
+    const sc = el('div', 'score'); sc.append(el('span', 'big', `${res.overall_score}/${res.out_of || (d.kind === 'resume' && res.overall_score > 10 ? 100 : 10)}`), el('span', 'verdict', res.verdict)); box.appendChild(sc);
+    const pr = el('button', 'noprint', 'Print or save PDF'); pr.type = 'button'; pr.addEventListener('click', () => { document.body.classList.add('printing-report'); window.print(); }); box.appendChild(pr);
     box.appendChild(el('p', null, res.summary));
     box.appendChild(el('h3', null, 'Scores'));
     (res.rubric || []).forEach((x) => {
@@ -542,14 +659,14 @@
       box.appendChild(div);
     });
     const list = (title, items) => { if (!items || !items.length) return; box.appendChild(el('h3', null, title)); const ul = el('ul'); items.forEach((x) => ul.appendChild(el('li', null, x))); box.appendChild(ul); };
-    list('What went well', res.strengths); list('What to improve', res.improvements);
+    list('What went well', res.strengths); list('What to improve', res.improvements); list('Next steps', res.next_steps);
     if ((res.practice_problems || []).length) {
       box.appendChild(el('h3', null, 'Practise next'));
       const ul = el('ul');
       res.practice_problems.forEach((p) => { const li = el('li'); const b = el('button', 'link', `${p.id} ${p.title}`); b.type = 'button'; b.addEventListener('click', () => openProblem(p.id)); li.append(b, ` (${p.why})`); ul.appendChild(li); });
       box.appendChild(ul);
     }
-    const det = el('details'); det.appendChild(el('summary', null, 'Full transcript'));
+    const det = el('details'); det.appendChild(el('summary', null, 'Full transcript')); det.className = 'transcriptbox';
     d.messages.forEach((m) => det.appendChild(el('div', 'msg ' + (m.who === 'candidate' ? 'you' : 'coach'), `[${fmt(m.t || 0)}] ${m.text}`)));
     (d.code || []).forEach((c) => det.appendChild(codeBlock(c.text)));
     box.appendChild(det);
