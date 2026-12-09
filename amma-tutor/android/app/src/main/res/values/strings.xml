@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">అమ్మ సహాయం</string>
+    <string name="a11y_label">అమ్మ సహాయం (Amma Tutor helper)</string>
+    <string name="a11y_desc">Shows the floating Amma button on every app. When Amma presses it and asks for help, it reads the button names on the screen to show her where to tap, and can tap, go Back or Home for her. It never acts in payment or bank apps, never reads passwords, and in WhatsApp and SMS it reads only button names, not messages. Nothing is read unless she presses the button.</string>
+</resources>

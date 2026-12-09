@@ -1,0 +1,65 @@
+name: Amma tutor APK
+
+on:
+  push:
+    paths:
+      - "amma-tutor/android/**"
+      - ".github/workflows/amma-tutor-apk.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: amma-tutor/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      # Same signing key every build, so new APKs install over the old one and keep Amma's progress.
+      # Best: add a repo secret AMMA_KEYSTORE_B64 (base64 of a keystore, password "android", alias "androiddebugkey").
+      # Otherwise a key is made once and kept in the Actions cache.
+      - name: Restore signing key
+        id: keycache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: amma-tutor-debug-keystore-v1
+      - name: Prepare signing key
+        env:
+          KS: ${{ secrets.AMMA_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > ~/.android/debug.keystore
+          elif [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Amma Tutor,O=Family,C=IN"
+          fi
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk amma-tutor.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: amma-tutor-apk
+          path: amma-tutor/android/amma-tutor.apk
+      - name: Publish to the "amma-tutor-latest" release (download link for the phone)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Amma tutor build ${{ github.run_number }} from ${{ github.ref_name }} (${GITHUB_SHA::7}). Open this page on the phone and tap amma-tutor.apk to install."
+          if gh release view amma-tutor-latest >/dev/null 2>&1; then
+            gh release upload amma-tutor-latest amma-tutor.apk --clobber
+            gh release edit amma-tutor-latest --notes "$NOTES"
+          else
+            gh release create amma-tutor-latest amma-tutor.apk --prerelease --title "Amma tutor (latest APK)" --notes "$NOTES" --target "$GITHUB_SHA"
+          fi
