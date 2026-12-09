@@ -88,6 +88,7 @@
           <label>Questions <select id="ivN"></select></label>
           <label>Length <select id="ivMin"><option value="15">15 min</option><option value="20">20 min</option><option value="30" selected>30 min</option><option value="45">45 min</option><option value="60">60 min</option></select></label>
         </div>
+        <label class="res-only lk-only">Voice engine <select id="ivEngine"><option value="livekit">LiveKit interviewer (Honu design: captions, Finish answer, Repeat)</option><option value="gemini">Gemini Live (talks back, follow-ups)</option></select></label>
         <label class="dsa-only">Topics (optional, comma separated) <input id="ivTopics" placeholder="e.g. DP, greedy, binary search"></label>
         <label>Anything else the interviewer should know (optional) <textarea id="ivAbout" rows="2" placeholder="e.g. target role, the project you want to be asked about"></textarea></label>
         <div class="row"><button class="primary" id="ivStart">Next: check mic and camera</button><span id="ivMsg" class="small muted"></span></div>
@@ -109,7 +110,14 @@
         <div class="row">
           <button type="button" id="ivDone">Done answering</button>
           <button type="button" id="ivNext">Next question</button>
+          <button type="button" id="ivRepeat" hidden>Repeat question</button>
+          <button type="button" id="ivMute" hidden>Mute</button>
           <button id="ivEnd" class="primary stop" type="button">End interview and get my report</button>
+        </div>
+        <div id="lkBox" hidden>
+          <div class="row"><span class="pill" id="lkState">Connecting…</span><span class="small muted" id="lkProgress"></span></div>
+          <div class="lkq" id="lkQuestion"></div>
+          <div class="lkdraft" id="lkDraft" aria-live="polite"></div>
         </div>
         <p class="muted small" id="ivLiveTip">Answer out loud.</p>
       </div>
@@ -155,6 +163,7 @@
   </article>
 </template>
 
+<script src="/static/vendor/livekit-client.umd.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

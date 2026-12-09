@@ -111,3 +111,9 @@ details summary { cursor: pointer; }
 .roast .fix { color: var(--muted); font-size: 14px; }
 .export { display: flex; gap: 8px; flex-wrap: wrap; }
 [hidden] { display: none !important; }
+
+.lkq { font-size: 18px; font-weight: 600; line-height: 1.4; padding: 10px 0; }
+.lkdraft { min-height: 3em; padding: 10px; border-radius: 8px; background: var(--you); white-space: pre-wrap; }
+.lkdraft:empty::before { content: 'Your words appear here as you speak…'; color: var(--muted); }
+#ivLive { display: flex; flex-direction: column; gap: 8px; }
+#ivLive .row { flex-wrap: wrap; }
