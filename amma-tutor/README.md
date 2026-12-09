@@ -1,0 +1,56 @@
+# అమ్మ సహాయం (Amma tutor)
+
+A Telugu voice helper and phone school for a mother who is new to smartphones. Built for a Poco C31
+(Android 10, 4 GB, Helio G35), and works on any Android 8 or later phone.
+
+## What it does
+- **Floating అమ్మ button on every app.** She taps it and speaks Telugu, and it answers in Telugu. It can open apps, go Back or Home,
+  **point at the button to tap** (a blinking yellow box, so she learns), or tap it for her when she says "నువ్వే చెయ్యి".
+- **Lessons like Duolingo:** 24 lessons in 7 units (phone basics, calls, WhatsApp, typing, YouTube, spoken English, scam safety).
+  Lessons have taps, real tasks checked on the phone ("open WhatsApp" and it notices when she does), quizzes,
+  English speaking with a score, and typing. She gets XP and a daily streak, and lessons unlock one by one. A reminder comes at 11 AM.
+- **English practice mode:** she speaks English and it corrects her gently in Telugu.
+- **Progress report** for family: Settings → Share progress on WhatsApp.
+
+## How it's built, and why
+| Part | Where it runs | Cost |
+|---|---|---|
+| Listening (Telugu / Indian English) | Phone, Google speech recognizer (offline once the Telugu pack is downloaded) | free |
+| Talking | Phone, Google Telugu text-to-speech | free |
+| Lessons, progress, simple commands (open app, back, home, time, volume) | Phone, no internet | free |
+| Brain for free questions and screen guidance | `backend/` on Cloud Run with `gemini-3.5-flash-lite` | about ₹0.1 per reply, ₹0 when idle |
+
+An on-phone LLM is too slow and too weak in Telugu on a Helio G35 with 4 GB. A self-hosted GPU model running 24/7 costs
+about ₹1,300+ a day. Gemini Live audio costs about $1.38 per hour of talking. So the phone does the voice, and a cheap text model does the thinking.
+
+## Install on her phone
+1. On the phone, open `https://github.com/Sai1234567890123/infosys-sp-dse-interview-prep/releases/tag/amma-tutor-latest`
+   and tap **amma-tutor.apk**. Allow "install unknown apps" for Chrome when asked. On MIUI, turn off "Scan apps"
+   if it blocks the install.
+2. Open the app. Allow the microphone.
+3. Tap **⚙ Settings for son**:
+   - **Open Accessibility settings** → అమ్మ సహాయం → On. The floating button appears.
+   - **Autostart** → On. **App info → Battery saver → No restrictions**. In Recents, lock the app's card.
+   - **Install Telugu voice** if it says not installed. In the Google app → Settings → Voice → Offline speech recognition, download Telugu.
+   - Fill in the server URL and passcode (next section), then tap **Save and test**.
+
+## Deploy the brain (once, in Cloud Shell)
+```bash
+git clone https://github.com/Sai1234567890123/infosys-sp-dse-interview-prep && cd infosys-sp-dse-interview-prep
+git checkout amma-tutor && cd amma-tutor/backend
+bash deploy.sh project-12cc4aa5-86b0-4f15-be6
+gcloud run services update amma-tutor --region asia-south1 --no-invoker-iam-check   # the phone can't sign in to GCP; the passcode protects it
+```
+It reuses the voice coach's Gemini key from Secret Manager, and asks you for a passcode (type the same one in the app).
+`DAILY_LIMIT` (default 400 replies a day) caps spending. Change it with `DAILY_LIMIT=200 bash deploy.sh ...`.
+
+## Safety and privacy
+- The screen is read **only when she presses the button**. In WhatsApp, SMS, Gmail and other chat apps, only button names are sent, never message text.
+- It never reads password fields. It hides itself and refuses to work in payment, UPI and bank apps (PhonePe, GPay, Paytm, BHIM, bank apps).
+- The AI is told to never help with OTPs, PINs or money, and to warn her about scams.
+- Play Store doesn't allow accessibility apps like this, so it is installed as an APK. Only install builds from this repo's release.
+
+## Develop
+- Android: `amma-tutor/android` (Kotlin, no libraries). GitHub Actions builds the APK on every push (`.github/workflows/amma-tutor-apk.yml`).
+- Course: edit `make_lessons.py`, then run `python3 make_lessons.py android/app/src/main/assets/lessons.json`.
+- Backend: `cd backend && MOCK=1 uvicorn main:app` runs it without a key.
