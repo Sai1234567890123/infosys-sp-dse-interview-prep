@@ -241,7 +241,7 @@ class LessonActivity : Activity() {
             ear.listen("te-IN", onState = {}) { text, code ->
                 if (text.isNullOrBlank()) { Speaker.say(earError(code)); return@listen }
                 body.addView(card("🙋 $text", Color.parseColor("#F3E5F5"), 20f))
-                Assistant.handle(this, text, "telugu", listOf("Lesson: ${lesson.title}", step().te, step().en).filter { it.isNotBlank() }, "Amma lesson") { r ->
+                Assistant.handle(this, text, "lesson", listOf("Lesson: ${lesson.title}", step().te, step().en).filter { it.isNotBlank() }, "Amma lesson") { r ->
                     body.addView(card(r.say, Color.parseColor("#E8F5E9"), 20f))
                     Speaker.say(r.say)
                     if (r.action != "highlight" && r.action != "tap") Assistant.perform(this, r)

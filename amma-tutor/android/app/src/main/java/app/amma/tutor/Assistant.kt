@@ -25,7 +25,7 @@ object Assistant {
 
     fun handle(ctx: Context, text: String, mode: String, screen: List<String>, app: String, cb: (Reply) -> Unit) {
         Store.countTalk()
-        if (mode != "english") offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
+        if (mode == "telugu") offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
         if (Store.serverUrl.isEmpty()) {
             cb(Reply("అమ్మా, ఈ ప్రశ్నకి ఇంటర్నెట్ సహాయం కావాలి. అబ్బాయిని సెట్టింగ్స్‌లో సర్వర్ పెట్టమని చెప్పండి.")); return
         }
