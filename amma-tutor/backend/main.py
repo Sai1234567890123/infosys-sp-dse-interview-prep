@@ -3,9 +3,13 @@ Google Telugu speech), we ask a cheap Gemini text model, and send back a Telugu 
 optional screen action. The phone speaks the reply with its own Telugu voice.
 
 Settings (environment variables):
-  GEMINI_API_KEY    Gemini Developer API key (Cloud Run reads it from Secret Manager)
+  GOOGLE_CLOUD_PROJECT  use Vertex AI with Cloud Run's service account (tried first; this is what
+                    works in sai's project, same as the voice coach)
+  VERTEX_LOCATION   Vertex region (default global)
+  GEMINI_API_KEY    Gemini Developer API key, tried if Vertex fails
   APP_PASSCODE      passcode the phone sends; nobody else can spend your credits
-  MODEL             default gemini-3.5-flash-lite (cheap; about $0.30 in / $2.50 out per 1M tokens)
+  MODEL             default gemini-3.5-flash-lite (cheap; about $0.30 in / $2.50 out per 1M tokens).
+                    If it fails, FALLBACK_MODELS are tried and the first route that works is kept.
   DAILY_LIMIT       max replies per day before refusing, protects the credits (default 400)
   MOCK=1            fake replies, for testing without a key
 """
@@ -21,11 +25,15 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(mess
 
 PASSCODE = os.environ.get('APP_PASSCODE', '')
 MODEL = os.environ.get('MODEL', 'gemini-3.5-flash-lite')
+FALLBACKS = [m.strip() for m in os.environ.get(
+    'FALLBACK_MODELS', 'gemini-3.1-flash-lite,gemini-2.5-flash-lite,gemini-3.8-flash').split(',') if m.strip()]
 DAILY_LIMIT = int(os.environ.get('DAILY_LIMIT', '400'))
 MOCK = os.environ.get('MOCK') == '1'
 
 app = FastAPI(title='Amma tutor')
-_client = None
+_clients = {}
+_working = None          # (route, model) that last worked
+_last_error = ''
 _count = {'day': '', 'n': 0}
 _lock = threading.Lock()
 
@@ -45,12 +53,55 @@ class ChatIn(BaseModel):
     mode: str = 'telugu'
 
 
-def client():
-    global _client
-    if _client is None:
+def routes():
+    """Ways to reach Gemini, best first: Vertex AI (service account), then the API key."""
+    r = []
+    if os.environ.get('GOOGLE_CLOUD_PROJECT'):
+        r.append('vertex')
+    if os.environ.get('GEMINI_API_KEY'):
+        r.append('apikey')
+    return r
+
+
+def client(route):
+    if route not in _clients:
         from google import genai
-        _client = genai.Client(api_key=os.environ['GEMINI_API_KEY'])
-    return _client
+        if route == 'vertex':
+            _clients[route] = genai.Client(vertexai=True, project=os.environ['GOOGLE_CLOUD_PROJECT'],
+                                           location=os.environ.get('VERTEX_LOCATION', 'global'))
+        else:
+            _clients[route] = genai.Client(api_key=os.environ['GEMINI_API_KEY'])
+    return _clients[route]
+
+
+async def generate(prompt):
+    """Try the route+model that worked last, then every other combination. Returns (text, route, model)."""
+    global _working, _last_error
+    from google.genai import types
+    cfg = types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.6, max_output_tokens=600,
+                                      response_mime_type='application/json')
+    combos = [(r, m) for m in [MODEL] + FALLBACKS for r in routes()]
+    if _working in combos:
+        combos.remove(_working); combos.insert(0, _working)
+    errors = []
+    dead = set()   # routes that failed on auth, no point trying other models on them
+    for route, model in combos:
+        if route in dead:
+            continue
+        try:
+            r = await client(route).aio.models.generate_content(model=model, contents=prompt, config=cfg)
+            if _working != (route, model):
+                log.info('using %s via %s', model, route)
+            _working = (route, model)
+            return r.text or '{}', route, model
+        except Exception as e:
+            msg = f'{model} via {route}: {type(e).__name__}: {str(e)[:300]}'
+            log.warning('model error %s', msg)
+            errors.append(msg)
+            if any(k in msg for k in ('API_KEY', 'PERMISSION_DENIED', 'UNAUTHENTICATED', 'DefaultCredentialsError')):
+                dead.add(route)
+    _last_error = ' | '.join(errors) or 'no route: set GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY'
+    raise RuntimeError(_last_error)
 
 
 def allowed(code):
@@ -70,7 +121,8 @@ def count_ok():
 
 @app.get('/health')
 def health():
-    return {'ok': True, 'model': MODEL, 'mock': MOCK, 'used_today': _count['n'], 'limit': DAILY_LIMIT}
+    return {'ok': True, 'model': MODEL, 'routes': routes(), 'working': list(_working) if _working else None,
+            'mock': MOCK, 'used_today': _count['n'], 'limit': DAILY_LIMIT}
 
 
 @app.post('/chat')
@@ -83,23 +135,20 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
     if MOCK:
         return {'say': f'అమ్మా, మీరు అన్నది: {body.text}. బాగుంది!', 'action': {'type': 'none', 'value': ''},
                 'lesson_done': False}
-    from google.genai import types
     prompt = build_prompt(body.text, [t.model_dump() for t in body.history], body.screen, body.app,
                           body.lesson, body.progress, body.mode)
     try:
-        r = await client().aio.models.generate_content(
-            model=MODEL, contents=prompt,
-            config=types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.6,
-                                               max_output_tokens=600,
-                                               response_mime_type='application/json'))
-        out = json.loads(r.text or '{}')
-    except Exception as e:  # never crash the phone; it will say a gentle message
-        log.warning('model error: %s', e)
+        text, route, model = await generate(prompt)
+    except Exception as e:  # never crash the phone; it says a gentle message, Settings shows `error`
         return {'say': 'అమ్మా, ఒక్క నిమిషం, ఇంటర్నెట్ సరిగా లేదు. మళ్ళీ చెప్పండి.',
-                'action': {'type': 'none', 'value': ''}, 'lesson_done': False}
+                'action': {'type': 'none', 'value': ''}, 'lesson_done': False, 'error': str(e)[:1500]}
+    try:
+        out = json.loads(text)
+    except ValueError:
+        out = {'say': text.strip()[:600]}
     act = out.get('action') or {}
     if not isinstance(act, dict):
         act = {}
     return {'say': str(out.get('say') or 'అమ్మా, మళ్ళీ చెప్పండి.'),
             'action': {'type': str(act.get('type') or 'none'), 'value': str(act.get('value') or '')},
-            'lesson_done': bool(out.get('lesson_done'))}
+            'lesson_done': bool(out.get('lesson_done')), 'model': model, 'route': route}
