@@ -13,7 +13,7 @@ Settings (environment variables):
   DAILY_LIMIT       max replies per day before refusing, protects the credits (default 400)
   MOCK=1            fake replies, for testing without a key
 """
-import datetime, hmac, json, logging, os, threading
+import base64, datetime, hmac, json, logging, os, threading
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -51,6 +51,9 @@ class ChatIn(BaseModel):
     lesson: str = ''
     progress: str = ''
     mode: str = 'telugu'
+    image: str = ''        # base64 JPEG from her camera (guided vision)
+    goal: str = ''         # task mode: what she asked the helper to do
+    step: int = 0
 
 
 def routes():
@@ -74,7 +77,7 @@ def client(route):
     return _clients[route]
 
 
-async def generate(prompt):
+async def generate(prompt, image=None):
     """Try the route+model that worked last, then every other combination. Returns (text, route, model)."""
     global _working, _last_error
     from google.genai import types
@@ -89,7 +92,8 @@ async def generate(prompt):
         if route in dead:
             continue
         try:
-            r = await client(route).aio.models.generate_content(model=model, contents=prompt, config=cfg)
+            contents = [types.Part.from_bytes(data=image, mime_type='image/jpeg'), prompt] if image else prompt
+            r = await client(route).aio.models.generate_content(model=model, contents=contents, config=cfg)
             if _working != (route, model):
                 log.info('using %s via %s', model, route)
             _working = (route, model)
@@ -133,12 +137,21 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
         return {'say': 'అమ్మా, ఈ రోజుకి సరిపోయింది. రేపు మళ్ళీ మాట్లాడుకుందాం.', 'action': {'type': 'none', 'value': ''},
                 'lesson_done': False}
     if MOCK:
-        return {'say': f'అమ్మా, మీరు అన్నది: {body.text}. బాగుంది!', 'action': {'type': 'none', 'value': ''},
-                'lesson_done': False}
+        return {'say': f'అమ్మా, మీరు అన్నది: {body.text}. బాగుంది!' + (' (ఫోటో వచ్చింది)' if body.image else ''),
+                'action': {'type': 'none', 'value': ''}, 'continue': False, 'lesson_done': False}
+    image = None
+    if body.image:
+        try:
+            image = base64.b64decode(body.image)
+        except ValueError:
+            raise HTTPException(400, 'bad image')
+        if len(image) > 4_000_000:
+            raise HTTPException(413, 'photo too big')
     prompt = build_prompt(body.text, [t.model_dump() for t in body.history], body.screen, body.app,
-                          body.lesson, body.progress, body.mode)
+                          body.lesson, body.progress, body.mode, body.goal, body.step, bool(image),
+                          datetime.date.today().isoformat())
     try:
-        text, route, model = await generate(prompt)
+        text, route, model = await generate(prompt, image)
     except Exception as e:  # never crash the phone; it says a gentle message, Settings shows `error`
         return {'say': 'అమ్మా, ఒక్క నిమిషం, ఇంటర్నెట్ సరిగా లేదు. మళ్ళీ చెప్పండి.',
                 'action': {'type': 'none', 'value': ''}, 'lesson_done': False, 'error': str(e)[:1500]}
@@ -151,4 +164,5 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
         act = {}
     return {'say': str(out.get('say') or 'అమ్మా, మళ్ళీ చెప్పండి.'),
             'action': {'type': str(act.get('type') or 'none'), 'value': str(act.get('value') or '')},
+            'continue': bool(out.get('continue')) and body.step < 8,
             'lesson_done': bool(out.get('lesson_done')), 'model': model, 'route': route}

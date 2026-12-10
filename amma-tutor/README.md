@@ -9,6 +9,11 @@ A Telugu voice helper and phone school for a mother who is new to smartphones. B
 - **Lessons like Duolingo:** 24 lessons in 7 units (phone basics, calls, WhatsApp, typing, YouTube, spoken English, scam safety).
   Lessons have taps, real tasks checked on the phone ("open WhatsApp" and it notices when she does), quizzes,
   English speaking with a score, and typing. She gets XP and a daily streak, and lessons unlock one by one. A reminder comes at 11 AM.
+- **Task mode:** "అబ్బాయికి వాట్సాప్‌లో 'భోజనం అయిందా' అని పంపు". The helper opens the app, finds the chat and types the message.
+  It does one step at a time and reads the screen again after each one, for at most 8 steps. It **never presses Send/Call/Pay/Delete itself**:
+  it lights that button up, and she checks the name and presses it. Tap the floating button to stop.
+- **📷 Guided vision:** she takes a photo and asks in Telugu, for example "what is this", an expiry date, a medicine name, a bill, or "ఫ్రిజ్‌లో ఏముంది".
+  It sends a photo instead of live video, so it costs about ₹0.1 per question and stays smooth on a 4 GB phone.
 - **English practice mode:** she speaks English and it corrects her gently in Telugu.
 - **Progress report** for family: Settings → Share progress on WhatsApp.
 

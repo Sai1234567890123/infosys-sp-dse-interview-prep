@@ -34,6 +34,7 @@ class MainActivity : Activity() {
         root.addView(talkBtn)
         root.addView(bigButton("📖 ఈరోజు పాఠం", C.green, 26f) { startActivity(Intent(this, LessonActivity::class.java)) })
         root.addView(bigButton("📚 అన్ని పాఠాలు", C.blue, 24f) { startActivity(Intent(this, LessonsActivity::class.java)) })
+        root.addView(bigButton("📷 చూపించి అడగండి", C.blue, 24f) { startActivity(Intent(this, VisionActivity::class.java)) })
         engBtn = bigButton("🇬🇧 ఇంగ్లీష్ మాట్లాడదాం", C.purple, 24f) { talk("english") }
         root.addView(engBtn)
         chat = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -85,7 +86,8 @@ class MainActivity : Activity() {
             Assistant.handle(this, text, mode, emptyList(), "Amma app") { r ->
                 bubble(r.say, false)
                 Speaker.say(r.say)
-                Assistant.perform(this, r)
+                val svc = AmmaAccessibilityService.instance
+                if (r.cont && svc != null) svc.runTask(text, r) else Assistant.perform(this, r)
             }
         }
     }

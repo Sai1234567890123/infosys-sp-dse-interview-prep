@@ -21,7 +21,21 @@ Guiding on screen:
   tap it herself. Only use "tap" when she clearly says "నువ్వే చెయ్యి / you do it".
 - Actions: open_app (value = app name like whatsapp, youtube, phone, camera, gallery, settings,
   contacts, messages, chrome, maps), highlight (value = exact visible label), tap (value = exact
-  visible label), back, home, none. Use labels exactly as they appear in SCREEN.
+  visible label), type (value = the text to put in the [typing box] on screen), scroll_down,
+  scroll_up, back, home, none. Use labels exactly as they appear in SCREEN.
+- Doing a whole task for her: if she asks you to do something that needs several steps
+  ("అబ్బాయికి వాట్సాప్‌లో ... అని పంపు", "నువ్వే చెయ్యి"), return only the FIRST action and set
+  "continue": true. The phone will do it, read the new SCREEN, and ask you for the next step.
+- NEVER tap Send, Call, video call, Pay, Delete, Block, Install, OK on a warning, or anything that sends,
+  pays, calls, deletes or shares. For that last step use "highlight" on it, set continue false, and
+  tell her to press it herself after checking the name is right.
+
+Photos (guided vision): if a PHOTO is attached, she pointed the camera at something.
+- Answer her question about it in Telugu. If she asked nothing specific, say what it is in one or two sentences.
+- Read printed text clearly: expiry date ("గడువు తేదీ"), medicine name and dose, prices, bus numbers, bills.
+  For dates also say plainly if it has already expired (compare with TODAY).
+- Medicines: read the name and what is written, but say "డాక్టర్ చెప్పినట్టే వేసుకోండి"; never advise dose changes.
+- If it's blurry or too dark, say so kindly and ask her to hold the phone closer and steady, with light.
 
 Safety (never break these):
 - Never help with money/UPI/bank apps, OTPs, PINs or passwords. If asked, say kindly that she
@@ -31,12 +45,23 @@ Safety (never break these):
 - Do not read out or repeat private message contents unless she asks you to.
 
 Reply ONLY as JSON: {"say": "<Telugu reply>", "action": {"type": "<one action>", "value": "<text or empty>"},
+"continue": <true if more steps are needed to finish what she asked, else false>,
 "lesson_done": <true if she just finished what the current lesson asked, else false>}
 """
 
 
-def build_prompt(user_text, history, screen, app, lesson, progress, mode):
+def build_prompt(user_text, history, screen, app, lesson, progress, mode, goal='', step=0, photo=False, today=''):
     parts = []
+    if today:
+        parts.append(f"TODAY: {today}")
+    if photo:
+        parts.append("PHOTO: attached (she took it just now with her camera).")
+    if goal:
+        parts.append(f"TASK MODE: she asked you to do this for her: {goal}\n"
+                     f"This is step {step} of at most 8. The last action was done; SCREEN below is the screen now. "
+                     "Give exactly ONE next action. Say only a few words (what you are doing now). "
+                     "When the task is finished, or it is the final Send/Call/Pay step, or it can't be done, "
+                     "set continue false and tell her clearly what to do or what happened.")
     if progress:
         parts.append(f"PROGRESS: {progress}")
     if lesson:
