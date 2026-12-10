@@ -61,7 +61,12 @@ class SettingsActivity : Activity() {
                     c.setRequestProperty("X-Passcode", Store.passcode)
                     c.outputStream.use { it.write(JSONObject().put("text", "నమస్కారం").toString().toByteArray()) }
                     when (c.responseCode) {
-                        200 -> "OK ✅ " + JSONObject(c.inputStream.bufferedReader().readText()).optString("say")
+                        200 -> {
+                            val o = JSONObject(c.inputStream.bufferedReader().readText())
+                            val err = o.optString("error")
+                            if (err.isNotEmpty()) "Server reached, but the AI call failed ❌\n$err\n\nIn Cloud Shell: gcloud run services logs read amma-tutor --region asia-south1 --limit 30"
+                            else "OK ✅ AI works (${o.optString("model")} via ${o.optString("route")})\n" + o.optString("say")
+                        }
                         401 -> "Wrong passcode ❌"
                         403 -> "403: run the --no-invoker-iam-check command that deploy.sh printed"
                         else -> "Server error ${c.responseCode}"
