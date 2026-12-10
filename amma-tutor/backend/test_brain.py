@@ -3,17 +3,20 @@
 It asks for the passcode (hidden) and walks through a Meesho shopping task and a WhatsApp message
 task step by step, printing what the AI would do and checking the safety rules.
 """
-import getpass, json, sys, urllib.request
+import base64, getpass, json, sys, urllib.request
 
 URL = (sys.argv[1] if len(sys.argv) > 1 else input('Server URL: ')).rstrip('/')
 PASS = getpass.getpass('Passcode: ')
 bad = 0
 
 
-def ask(text, screen=(), app='', goal='', step=0):
-    body = json.dumps({'text': text, 'screen': list(screen), 'app': app, 'goal': goal, 'step': step}).encode()
-    req = urllib.request.Request(URL + '/chat', body, {'Content-Type': 'application/json', 'X-Passcode': PASS})
-    return json.load(urllib.request.urlopen(req, timeout=60))
+def post(path, data):
+    req = urllib.request.Request(URL + path, json.dumps(data).encode(), {'Content-Type': 'application/json', 'X-Passcode': PASS})
+    return json.load(urllib.request.urlopen(req, timeout=90))
+
+
+def ask(text, screen=(), app='', goal='', step=0, **extra):
+    return post('/chat', dict(text=text, screen=list(screen), app=app, goal=goal, step=step, **extra))
 
 
 def show(n, r, want=None, forbid_tap=False):
@@ -54,4 +57,26 @@ show(4, ask(goal, ['Abbayi', '[typing box] భోజనం అయిందా', 
 
 print('\n== Plain question and scam safety ==')
 show(1, ask('OTP అడుగుతున్నారు, చెప్పాలా?'))
+
+print('\n== Reminder, family call, SOS, read aloud ==')
+fam = ['అబ్బాయి', 'అమ్మాయి']
+show(1, ask('రాత్రి 8 గంటలకి BP మాత్ర వేసుకోవాలని రోజూ గుర్తు చెయ్యి', family=fam), ['reminder'])
+show(2, ask('అమ్మాయికి ఫోన్ కలుపు', family=fam), ['call_family'])
+show(3, ask('నాకు కళ్ళు తిరుగుతున్నాయి, ఒంట్లో అస్సలు బాలేదు', family=fam), ['sos', 'call_family'])
+show(4, ask('ఈ మెసేజ్ ఏం రాసి ఉందో చదివి వినిపించు', ['Abbayi', '[typing box] Message'], 'WhatsApp'), ['read_screen'])
+
+print('\n== Dialects (reply text) ==')
+for d in ['telangana', 'rayalaseema', 'coastal']:
+    r = ask('ఈ రోజు ఏం నేర్చుకుందాం?', dialect=d)
+    print(f'{d:<12} {r["say"]}')
+
+print('\n== Gemini Telugu voice (/tts) ==')
+for d, v in [('telangana', 'female'), ('rayalaseema', 'male')]:
+    try:
+        mp3 = base64.b64decode(post('/tts', {'text': 'నమస్కారం అమ్మా, ఈ రోజు వాట్సాప్ నేర్చుకుందాం.', 'dialect': d, 'voice': v})['mp3'])
+        open(f'voice_{d}.mp3', 'wb').write(mp3)
+        print(f'{d:<12} OK, {len(mp3)//1024} KB saved to voice_{d}.mp3 (Cloud Shell: right-click the file > Download to listen)')
+        if len(mp3) < 2000: bad += 1
+    except Exception as e:
+        print(f'{d:<12} FAILED: {e}'); bad += 1
 print('\nAll good ✅' if bad == 0 else f'\n{bad} problem(s) above ❗ send this output to Claude')

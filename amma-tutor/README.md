@@ -14,6 +14,14 @@ A Telugu voice helper and phone school for a mother who is new to smartphones. B
   it lights that button up, and she checks the name and presses it. Tap the floating button to stop.
 - **📷 Guided vision:** she takes a photo and asks in Telugu, for example "what is this", an expiry date, a medicine name, a bill, or "ఫ్రిజ్‌లో ఏముంది".
   It sends a photo instead of live video, so it costs about ₹0.1 per question and stays smooth on a 4 GB phone.
+- **Gemini natural voice (optional):** Telugu in her dialect (standard, Telangana, Coastal/Godavari, Rayalaseema, Uttarandhra),
+  4 voices to pick from, made with Gemini TTS (te-IN). In this mode Gemini also hears her voice directly, so any dialect or Telugu-English mix works.
+  The phone's own free voice is the default, and it's also the fallback if the internet drops.
+- **Long tasks:** up to 25 steps. It stops if the screen stops changing, and tells her what it's doing as it goes.
+- **Reminders by voice:** "రాత్రి 8 కి BP మాత్ర గుర్తు చెయ్యి". It sends a notification and says it aloud twice, every day.
+- **Family and SOS:** "అమ్మాయికి ఫోన్ చెయ్యి" opens the dialer with the number. Holding the అమ్మ button for 2 s, or saying
+  "ఎమర్జెన్సీ", calls the first family number straight away.
+- **Read aloud:** "చదివి వినిపించు" reads the screen with the phone's own voice, and nothing leaves the phone.
 - **English practice mode:** she speaks English and it corrects her gently in Telugu.
 - **Progress report** for family: Settings → Share progress on WhatsApp.
 
