@@ -14,6 +14,7 @@ import android.widget.TextView
 /** Home screen: talk, today's lesson, all lessons, English practice. Settings for her son are at the bottom. */
 class MainActivity : Activity() {
     private lateinit var ear: Ear
+    private val cloudEar = CloudEar()
     private lateinit var stats: TextView
     private lateinit var warn: TextView
     private lateinit var chat: LinearLayout
@@ -62,6 +63,7 @@ class MainActivity : Activity() {
     private fun askPermissions() {
         val want = mutableListOf<String>()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) want.add(Manifest.permission.RECORD_AUDIO)
+        if (Store.family.isNotEmpty() && checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) want.add(Manifest.permission.CALL_PHONE)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             want.add(Manifest.permission.POST_NOTIFICATIONS)
         if (want.isNotEmpty()) requestPermissions(want.toTypedArray(), 1)
@@ -77,7 +79,22 @@ class MainActivity : Activity() {
         val btn = if (mode == "english") engBtn else talkBtn
         val idle = btn.text
         if (ear.busy) { ear.cancel(); btn.text = idle; return }
+        if (cloudEar.busy) { cloudEar.cancel(); btn.text = idle; return }
         btn.text = "👂 వింటున్నా..."
+        if (mode == "telugu" && CloudVoice.on) {
+            cloudEar.record(onState = { st -> if (st == "thinking") btn.text = "🤔 ఆలోచిస్తున్నా..." }) { wav ->
+                btn.text = idle
+                if (wav == null) { Speaker.say(earError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)); return@record }
+                Assistant.handle(this, "", mode, emptyList(), "Amma app", audio = wav) { r ->
+                    if (r.heard.isNotBlank()) bubble("🙋 ${r.heard}", true)
+                    bubble(r.say, false)
+                    Speaker.say(r.say)
+                    val svc = AmmaAccessibilityService.instance
+                    if (r.cont && svc != null) svc.runTask(r.heard.ifBlank { r.say }, r) else Assistant.perform(this, r)
+                }
+            }
+            return
+        }
         val lang = if (mode == "english") "en-IN" else "te-IN"
         ear.listen(lang, onState = { st -> if (st == "thinking") btn.text = "🤔 ఆలోచిస్తున్నా..." }) { text, code ->
             btn.text = idle

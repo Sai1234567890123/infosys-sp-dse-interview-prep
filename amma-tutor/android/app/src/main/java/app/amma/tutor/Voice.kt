@@ -27,6 +27,7 @@ object Speaker : TextToSpeech.OnInitListener {
 
     fun init(c: Context) {
         if (tts == null) tts = TextToSpeech(c.applicationContext, this)
+        CloudVoice.init(c)
     }
 
     override fun onInit(status: Int) {
@@ -46,8 +47,16 @@ object Speaker : TextToSpeech.OnInitListener {
         p.forEach { say(it.first, it.second, it.third) }
     }
 
-    /** lang "te" = Telugu, "en" = Indian English. Queued after whatever is speaking. */
+    /** lang "te" = Telugu, "en" = Indian English. Queued after whatever is speaking.
+     *  Uses the Gemini dialect voice when it's turned on in Settings, else the phone's own voice. */
     fun say(text: String, lang: String = "te", onDone: (() -> Unit)? = null) {
+        if (text.isBlank()) { onDone?.let { mainHandler.post { it() } }; return }
+        if (CloudVoice.on) { CloudVoice.say(text, lang, onDone); return }
+        sayLocal(text, lang, onDone)
+    }
+
+    /** Always the phone's own voice (used for reading her screen aloud: that text never leaves the phone). */
+    fun sayLocal(text: String, lang: String = "te", onDone: (() -> Unit)? = null) {
         val t = tts
         if (t == null || !ready) { pending.add(Triple(text, lang, onDone)); return }
         t.setLanguage(if (lang == "en") Locale("en", "IN") else Locale("te", "IN"))
@@ -58,7 +67,7 @@ object Speaker : TextToSpeech.OnInitListener {
         if (res != TextToSpeech.SUCCESS && onDone != null) { callbacks.remove(id); mainHandler.post { onDone() } }
     }
 
-    fun stop() { tts?.stop(); callbacks.clear() }
+    fun stop() { tts?.stop(); callbacks.clear(); CloudVoice.stop() }
 }
 
 /** The phone's own speech recognizer (Google). lang "te-IN" for Telugu, "en-IN" for English practice. */

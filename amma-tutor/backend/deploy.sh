@@ -13,7 +13,7 @@ SERVICE="${SERVICE:-amma-tutor}"
 gcloud config set project "$PROJECT" --quiet >/dev/null
 echo "==> Project $PROJECT, region $REGION"
 gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  secretmanager.googleapis.com generativelanguage.googleapis.com apikeys.googleapis.com aiplatform.googleapis.com
+  secretmanager.googleapis.com generativelanguage.googleapis.com apikeys.googleapis.com aiplatform.googleapis.com texttospeech.googleapis.com
 
 secret_exists() { gcloud secrets describe "$1" >/dev/null 2>&1; }
 
