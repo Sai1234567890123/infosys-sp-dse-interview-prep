@@ -14,16 +14,16 @@ import java.util.Calendar
 
 /** Spoken reminders she sets by voice: "రాత్రి 8 కి BP మాత్ర గుర్తు చెయ్యి". */
 object Reminders {
-    class R(val id: Int, val hour: Int, val minute: Int, val text: String, val daily: Boolean)
+    class Rem(val id: Int, val hour: Int, val minute: Int, val text: String, val daily: Boolean)
 
-    fun all(): List<R> {
+    fun all(): List<Rem> {
         val a = JSONArray(Store.remindersJson)
         return (0 until a.length()).map { a.getJSONObject(it) }.map {
-            R(it.getInt("id"), it.getInt("h"), it.getInt("m"), it.getString("text"), it.optBoolean("daily", true))
+            Rem(it.getInt("id"), it.getInt("h"), it.getInt("m"), it.getString("text"), it.optBoolean("daily", true))
         }
     }
 
-    private fun save(list: List<R>) {
+    private fun save(list: List<Rem>) {
         Store.remindersJson = JSONArray(list.map {
             JSONObject().put("id", it.id).put("h", it.hour).put("m", it.minute).put("text", it.text).put("daily", it.daily)
         }).toString()
@@ -37,7 +37,7 @@ object Reminders {
         val m = t.getOrNull(1)?.trim()?.toIntOrNull() ?: 0
         if (h !in 0..23 || m !in 0..59) return null
         val text = o.optString("text").ifBlank { "గుర్తు చేస్తున్నా అమ్మా" }
-        val r = R((System.currentTimeMillis() % 1_000_000).toInt(), h, m, text, o.optBoolean("daily", true))
+        val r = Rem((System.currentTimeMillis() % 1_000_000).toInt(), h, m, text, o.optBoolean("daily", true))
         save(all() + r)
         schedule(c, r)
         return text
@@ -55,7 +55,7 @@ object Reminders {
         Intent(c, ReminderReceiver::class.java).setAction("app.amma.tutor.ITEM").putExtra("id", id),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    fun schedule(c: Context, r: R) {
+    fun schedule(c: Context, r: Rem) {
         val am = c.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val at = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, r.hour); set(Calendar.MINUTE, r.minute); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
