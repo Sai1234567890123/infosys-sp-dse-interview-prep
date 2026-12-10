@@ -24,10 +24,11 @@ object Assistant {
     private val openWords = listOf("తెరు", "తెరవ", "తీయ", "ఓపెన్", "పెట్టు", "చూపించు", "వెళ్ళు", "వెళ్లు", "open", "start", "చేయి", "చెయ్యి", "చెయ్")
 
     /** Words that mean "do it for me": the AI may run several steps (task mode). */
-    private val dangerous = listOf("send", "పంపు", "పంపండి", "call", "కాల్", "video", "వీడియో", "pay", "చెల్లించు",
-        "delete", "తొలగించు", "block", "install", "report", "share", "forward", "remove", "uninstall")
+    /** Buttons the helper must never press by itself: she checks and presses them. */
+    private val dangerEn = Regex("\\b(send|call|video call|voice call|pay|buy|order|place order|checkout|proceed to pay|delete|block|install|share|forward|remove|uninstall)\\b", RegexOption.IGNORE_CASE)
+    private val dangerTe = listOf("పంపు", "పంపండి", "కాల్ చేయ", "కొను", "కొనండి", "ఆర్డర్", "చెల్లించు", "తొలగించు")
 
-    fun isDangerous(label: String): Boolean { val l = label.lowercase(); return dangerous.any { l.contains(it) } }
+    fun isDangerous(label: String): Boolean = dangerEn.containsMatchIn(label) || dangerTe.any { label.contains(it) }
 
     fun handle(ctx: Context, text: String, mode: String, screen: List<String>, app: String,
                image: String = "", goal: String = "", step: Int = 0, cb: (Reply) -> Unit) {
@@ -122,6 +123,7 @@ object Assistant {
                 !svc.tap(r.value) -> Speaker.say("అమ్మా, ఆ బటన్ నేను నొక్కలేకపోయాను.")
             }
             "type" -> if (svc == null) needHelper() else if (!svc.typeText(r.value)) Speaker.say("అమ్మా, టైప్ చేసే పెట్టె దొరకలేదు.")
+            "enter" -> if (svc == null) needHelper() else svc.pressEnter()
             "scroll_down" -> svc?.scroll(true) ?: needHelper()
             "scroll_up" -> svc?.scroll(false) ?: needHelper()
             "vision" -> ctx.startActivity(Intent(ctx, VisionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -142,20 +142,30 @@ class AmmaAccessibilityService : AccessibilityService() {
     fun runTask(goal: String, first: Reply) {
         taskOn = true
         setBubble("ఆపు\n✋", green)
-        fun step(n: Int, r: Reply) {
+        Store.logTask("— task: $goal")
+        fun step(n: Int, r: Reply, retried: Boolean = false) {
             if (!taskOn) return
+            Store.logTask("$n. ${r.action} '${r.value}' cont=${r.cont} | ${r.say}")
             Assistant.perform(this, r)
             if (!r.cont || n >= 8) { taskOn = false; setBubble("అమ్మ\n🎤", orange); return }
+            // apps on a slow phone need time to open; other steps need less
+            val wait = if (r.action == "open_app") 4500L else 2500L
             mainHandler.postDelayed({
                 if (!taskOn) return@postDelayed
                 val (app, screen) = readScreen()
+                if ((screen.isEmpty() || currentPkg == packageName) && !retried) {
+                    // still loading (or our own app is still in front): look once more
+                    mainHandler.postDelayed({ if (taskOn) step(n, Reply("", "none", "", false, true), true) }, 2500)
+                    return@postDelayed
+                }
+                Store.logTask("   screen[$app]: " + screen.take(12).joinToString(" · "))
                 if (Apps.isMoney(currentPkg)) { taskOn = false; setBubble("అమ్మ\n🎤", orange); Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను చేయను."); return@postDelayed }
                 Assistant.handle(this, goal, "telugu", screen, app, goal = goal, step = n + 1) { next ->
                     if (!taskOn) return@handle
                     if (next.say.isNotBlank()) Speaker.say(next.say)
                     step(n + 1, next)
                 }
-            }, 2200)
+            }, wait)
         }
         step(1, first)
     }
@@ -193,9 +203,10 @@ class AmmaAccessibilityService : AccessibilityService() {
             if (!n.isVisibleToUser || n.isPassword) return@walk
             val txt = n.text?.toString()?.trim().orEmpty()
             val cd = n.contentDescription?.toString()?.trim().orEmpty()
+            val id = n.viewIdResourceName?.substringAfter('/')?.trim().orEmpty()
             val label = when {
-                n.isEditable -> "[typing box] " + (n.hintText?.toString() ?: txt.take(20))
-                n.isClickable -> txt.ifEmpty { cd }
+                n.isEditable -> "[typing box] " + (if (txt.isNotEmpty()) txt.take(30) else n.hintText?.toString() ?: id)
+                n.isClickable -> txt.ifEmpty { cd }.ifEmpty { if (id.isNotEmpty()) "[id:$id]" else "" }
                 chat -> ""                          // never send message text from chat apps
                 else -> txt.ifEmpty { cd }
             }
@@ -212,7 +223,7 @@ class AmmaAccessibilityService : AccessibilityService() {
 
     private fun find(label: String): AccessibilityNodeInfo? {
         val root = rootInActiveWindow ?: return null
-        val want = label.trim().lowercase()
+        val want = label.trim().removePrefix("[typing box]").removePrefix("[id:").removeSuffix("]").trim().lowercase()
         if (want.isEmpty()) return null
         var exact: AccessibilityNodeInfo? = null
         var partial: AccessibilityNodeInfo? = null
@@ -220,10 +231,19 @@ class AmmaAccessibilityService : AccessibilityService() {
             if (!n.isVisibleToUser || exact != null) return@walk
             val txt = n.text?.toString()?.trim()?.lowercase().orEmpty()
             val cd = n.contentDescription?.toString()?.trim()?.lowercase().orEmpty()
-            if (txt == want || cd == want) exact = n
-            else if (partial == null && ((txt.isNotEmpty() && txt.contains(want)) || (cd.isNotEmpty() && cd.contains(want)))) partial = n
+            val hint = n.hintText?.toString()?.trim()?.lowercase().orEmpty()
+            val id = n.viewIdResourceName?.substringAfter('/')?.lowercase().orEmpty()
+            if (txt == want || cd == want || hint == want || id == want) exact = n
+            else if (partial == null && listOf(txt, cd, hint).any { it.isNotEmpty() && (it.contains(want) || (want.length > 8 && want.contains(it))) }) partial = n
         }
         return exact ?: partial
+    }
+
+    /** Press the keyboard's search/enter key (Android 11+). On Android 10 the AI taps a suggestion instead. */
+    fun pressEnter(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 30) return false
+        val box = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        return box.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
     }
 
     /** Draw a blinking yellow box around the button she should tap (she taps it herself). */

@@ -31,6 +31,10 @@ DAILY_LIMIT = int(os.environ.get('DAILY_LIMIT', '400'))
 MOCK = os.environ.get('MOCK') == '1'
 
 app = FastAPI(title='Amma tutor')
+import re
+DANGER = re.compile(r'\b(send|call|video call|voice call|pay|buy|order|place order|checkout|proceed to pay|delete|'
+                    r'block|install|share|forward|remove|uninstall)\b|'
+                    r'పంపు|పంపండి|కాల్ చేయ|కొను|కొనండి|ఆర్డర్|చెల్లించు|తొలగించు', re.I)
 _clients = {}
 _working = None          # (route, model) that last worked
 _last_error = ''
@@ -162,6 +166,10 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
     act = out.get('action') or {}
     if not isinstance(act, dict):
         act = {}
+    # second safety net (the phone checks too): never auto-press send/call/pay/buy/delete
+    if str(act.get('type')) == 'tap' and DANGER.search(str(act.get('value') or '')):
+        act = {'type': 'highlight', 'value': act.get('value')}
+        out['continue'] = False
     return {'say': str(out.get('say') or 'అమ్మా, మళ్ళీ చెప్పండి.'),
             'action': {'type': str(act.get('type') or 'none'), 'value': str(act.get('value') or '')},
             'continue': bool(out.get('continue')) and body.step < 8,
