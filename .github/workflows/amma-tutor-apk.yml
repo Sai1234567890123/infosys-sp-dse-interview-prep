@@ -6,6 +6,8 @@ on:
       - "amma-tutor/android/**"
       - ".github/workflows/amma-tutor-apk.yml"
   workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * 1"   # weekly build keeps the cached signing key from expiring (caches drop after 7 idle days)
 
 permissions:
   contents: write
@@ -52,7 +54,10 @@ jobs:
         with:
           name: amma-tutor-apk
           path: amma-tutor/android/amma-tutor.apk
+      # Only main builds go to the phone link, so every published APK has the same signature
+      # (branch builds are only kept as artifacts). A different signature gives "App not installed".
       - name: Publish to the "amma-tutor-latest" release (download link for the phone)
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
