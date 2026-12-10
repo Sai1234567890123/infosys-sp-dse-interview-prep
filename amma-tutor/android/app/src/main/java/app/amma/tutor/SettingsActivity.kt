@@ -88,6 +88,8 @@ class SettingsActivity : Activity() {
                 .setPositiveButton("Erase") { _, _ -> Store.reset(); recreate() }
                 .setNegativeButton("Cancel", null).show()
         })
+        root.addView(label("6. Last task steps (send a screenshot of this if a task goes wrong)", 20f, C.ink, bold = true))
+        root.addView(card(Store.taskLog.ifEmpty { "No tasks yet." }, size = 13f))
         root.addView(label("Privacy: the helper reads the screen only when Amma presses the button. In WhatsApp/SMS it sends only button names, never messages. It never works in payment/bank apps.", 14f, C.grey))
         scrollPage(root)
     }

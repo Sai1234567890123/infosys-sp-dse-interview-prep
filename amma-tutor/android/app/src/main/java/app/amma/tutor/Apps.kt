@@ -22,13 +22,18 @@ object Apps {
         "maps" to listOf("మ్యాప్", "మ్యాప్స్", "maps"),
         "clock" to listOf("అలారం", "గడియారం", "alarm", "clock"),
         "calculator" to listOf("క్యాలిక్యులేటర్", "లెక్కలు", "calculator"),
+        "meesho" to listOf("మీషో", "మీ షో", "మీసో", "meesho"),
+        "amazon" to listOf("అమెజాన్", "అమేజాన్", "amazon"),
+        "flipkart" to listOf("ఫ్లిప్‌కార్ట్", "ఫ్లిప్కార్ట్", "ఫ్లిప్ కార్ట్", "flipkart"),
+        "instagram" to listOf("ఇన్‌స్టా", "ఇన్స్టా", "instagram"),
+        "facebook" to listOf("ఫేస్‌బుక్", "ఫేస్బుక్", "facebook"),
     )
 
     /** Payment, UPI and bank apps: the helper never reads or touches these. */
     private val money = setOf(
         "com.phonepe.app", "net.one97.paytm", "com.google.android.apps.nbu.paisa.user", "in.org.npci.upiapp",
         "com.sbi.lotusintouch", "com.sbi.SBIFreedomPlus", "com.csam.icici.bank.imobile", "com.snapwork.hdfc",
-        "com.axis.mobile", "com.mobikwik_new", "com.freecharge.android", "in.amazon.mShop.android.shopping",
+        "com.axis.mobile", "com.mobikwik_new", "com.freecharge.android",
         "com.dreamplug.androidapp", "com.whatsapp.payments"
     )
 
@@ -70,8 +75,13 @@ object Apps {
                 ?: Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MAPS)
             "clock" -> Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
             "calculator" -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALCULATOR)
+            "meesho" -> pm.getLaunchIntentForPackage("com.meesho.supply") ?: byLabel(pm, "meesho")
+            "amazon" -> pm.getLaunchIntentForPackage("in.amazon.mShop.android.shopping") ?: byLabel(pm, "amazon")
+            "flipkart" -> pm.getLaunchIntentForPackage("com.flipkart.android") ?: byLabel(pm, "flipkart")
+            "instagram" -> pm.getLaunchIntentForPackage("com.instagram.android")
+            "facebook" -> pm.getLaunchIntentForPackage("com.facebook.katana") ?: pm.getLaunchIntentForPackage("com.facebook.lite")
             else -> byLabel(pm, name)
-        }
+        } ?: byLabel(pm, name)
         if (i == null) return false
         if (i.`package` != null && isMoney(i.`package`)) return false
         return try {

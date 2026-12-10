@@ -49,6 +49,11 @@ gcloud run services update amma-tutor --region asia-south1 --no-invoker-iam-chec
 It reuses the voice coach's Gemini key from Secret Manager, and asks you for a passcode (type the same one in the app).
 `DAILY_LIMIT` (default 400 replies a day) caps spending. Change it with `DAILY_LIMIT=200 bash deploy.sh ...`.
 
+## Test the brain without a phone
+In Cloud Shell, from `amma-tutor/backend`, run `python3 test_brain.py https://amma-tutor-3rpiqnhwdq-el.a.run.app`.
+It runs a Meesho search task and a WhatsApp message task on fake screens, and checks the AI never presses Buy or Send by itself.
+On the phone, Settings → "Last task steps" shows what the helper saw and did at each step.
+
 ## Safety and privacy
 - The screen is read **only when she presses the button**. In WhatsApp, SMS, Gmail and other chat apps, only button names are sent, never message text.
 - It never reads password fields. It hides itself and refuses to work in payment, UPI and bank apps (PhonePe, GPay, Paytm, BHIM, bank apps).

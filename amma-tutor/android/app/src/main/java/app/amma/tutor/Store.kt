@@ -44,6 +44,14 @@ object Store {
 
     fun countTalk() { sp.edit().putInt("talks", talks + 1).apply(); touchDay() }
 
+    /** Last task-mode steps, shown in Settings so family can see where a task went wrong. */
+    val taskLog: String get() = sp.getString("tasklog", "") ?: ""
+
+    fun logTask(line: String) {
+        val lines = (taskLog.lines().filter { it.isNotBlank() } + line.take(200)).takeLast(40)
+        sp.edit().putString("tasklog", lines.joinToString("\n")).apply()
+    }
+
     fun reset() { sp.edit().remove("done").remove("xp").remove("streak").remove("day").remove("talks").apply() }
 
     private fun fmt(d: Date) = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(d)
