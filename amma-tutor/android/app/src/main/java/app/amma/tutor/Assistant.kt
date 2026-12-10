@@ -12,7 +12,7 @@ import java.util.Date
 import java.util.Locale
 
 class Reply(val say: String, val action: String = "none", val value: String = "", val lessonDone: Boolean = false,
-            val cont: Boolean = false, val heard: String = "")
+            val cont: Boolean = false, val heard: String = "", val netFail: Boolean = false)
 
 /**
  * The brain. Simple commands are handled on the phone with no internet (open WhatsApp, back,
@@ -21,6 +21,23 @@ class Reply(val say: String, val action: String = "none", val value: String = ""
  */
 object Assistant {
     private val history = ArrayDeque<Pair<String, String>>()   // role, text
+    /** Last thing the helper said, for "మళ్ళీ చెప్పు" (say it again) and the replay button. */
+    @Volatile var lastSay: String = ""
+    @Volatile private var lastWarm = 0L
+
+    /** Speed: wake the server up (Cloud Run sleeps when idle) while she is still speaking. */
+    fun warmUp() {
+        val url = Store.serverUrl
+        if (url.isEmpty() || System.currentTimeMillis() - lastWarm < 60_000) return
+        lastWarm = System.currentTimeMillis()
+        Thread {
+            runCatching {
+                val c = URL("$url/health").openConnection() as HttpURLConnection
+                c.connectTimeout = 8000; c.readTimeout = 15000
+                c.inputStream.use { it.readBytes() }
+            }.onFailure { lastWarm = 0L }
+        }.start()
+    }
 
     private val openWords = listOf("తెరు", "తెరవ", "తీయ", "ఓపెన్", "పెట్టు", "చూపించు", "వెళ్ళు", "వెళ్లు", "open", "start", "చేయి", "చెయ్యి", "చెయ్")
 
@@ -34,13 +51,16 @@ object Assistant {
     fun handle(ctx: Context, text: String, mode: String, screen: List<String>, app: String,
                image: String = "", goal: String = "", step: Int = 0, audio: String = "", cb: (Reply) -> Unit) {
         if (step == 0) Store.countTalk()
-        if (mode == "telugu" && image.isEmpty() && goal.isEmpty() && audio.isEmpty()) offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
+        if (mode == "telugu" && image.isEmpty() && goal.isEmpty() && audio.isEmpty()) offline(ctx, text)?.let { remember(text, it.say); lastSay = it.say; cb(it); return }
         if (Store.serverUrl.isEmpty()) {
             cb(Reply("అమ్మా, ఈ ప్రశ్నకి ఇంటర్నెట్ సహాయం కావాలి. అబ్బాయిని సెట్టింగ్స్‌లో సర్వర్ పెట్టమని చెప్పండి.")); return
         }
         val lesson = Lessons.byId(Store.currentLesson)?.title ?: ""
         Thread {
-            val r = online(text, mode, screen, app, lesson, image, goal, step, audio)
+            val t0 = System.currentTimeMillis()
+            var r = online(text, mode, screen, app, lesson, image, goal, step, audio)
+            if (r.netFail && System.currentTimeMillis() - t0 < 10_000) { Thread.sleep(1500); r = online(text, mode, screen, app, lesson, image, goal, step, audio) }  // one quiet retry
+            if (r.say.isNotBlank()) lastSay = r.say
             if (goal.isEmpty()) remember(text.ifEmpty { r.heard }, r.say)
             mainHandler.post { cb(r) }
         }.start()
@@ -58,6 +78,8 @@ object Assistant {
         if (has(t, "వెనక్కి", "వెనకకు", "వెనుకకు", "go back") || t == "back") return Reply("సరే అమ్మా, వెనక్కి వెళ్తున్నా.", "back")
         if (has(t, "హోమ్", "హోం", "మొదటి స్క్రీన్", "home")) return Reply("సరే అమ్మా, మొదటి స్క్రీన్‌కి వెళ్తున్నా.", "home")
         if (has(t, "ఆపు", "ఆపేయ", "stop")) return Reply("సరే అమ్మా.", "stop")
+        if (lastSay.isNotEmpty() && has(t, "మళ్ళీ చెప్పు", "మళ్లీ చెప్పు", "మళ్ళి చెప్పు", "ఇంకోసారి చెప్పు", "repeat", "say again"))
+            return Reply(lastSay)
         if (has(t, "టైం", "టైమ్", "సమయం", "ఎన్ని గంటలు", "time")) {
             val now = SimpleDateFormat("h:mm", Locale.US).format(Date())
             return Reply("అమ్మా, ఇప్పుడు సమయం $now.")
@@ -114,7 +136,7 @@ object Assistant {
             Reply(o.optString("say", "అమ్మా, మళ్ళీ చెప్పండి."), a.optString("type", "none"), a.optString("value", ""),
                 o.optBoolean("lesson_done"), o.optBoolean("continue"), o.optString("heard"))
         } catch (e: Exception) {
-            Reply("అమ్మా, ఇంటర్నెట్ లేదు. వైఫై లేదా మొబైల్ డేటా ఆన్ చేసి మళ్ళీ అడగండి.")
+            Reply("అమ్మా, ఇంటర్నెట్ లేదు. వైఫై లేదా మొబైల్ డేటా ఆన్ చేసి మళ్ళీ అడగండి.", netFail = true)
         }
     }
 

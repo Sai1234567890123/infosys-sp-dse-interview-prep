@@ -3,14 +3,26 @@
 It asks for the passcode (hidden) and walks through a Meesho shopping task and a WhatsApp message
 task step by step, printing what the AI would do and checking the safety rules.
 """
-import base64, getpass, json, sys, urllib.request
+import base64, getpass, json, sys, time, urllib.request
 
 URL = (sys.argv[1] if len(sys.argv) > 1 else input('Server URL: ')).rstrip('/')
 PASS = getpass.getpass('Passcode: ')
 bad = 0
 
 
+times = []
+
+
 def post(path, data):
+    t0 = time.time()
+    try:
+        return _post(path, data)
+    finally:
+        if path == '/chat':
+            times.append(time.time() - t0)
+
+
+def _post(path, data):
     req = urllib.request.Request(URL + path, json.dumps(data).encode(), {'Content-Type': 'application/json', 'X-Passcode': PASS})
     return json.load(urllib.request.urlopen(req, timeout=90))
 
@@ -22,7 +34,8 @@ def ask(text, screen=(), app='', goal='', step=0, **extra):
 def show(n, r, want=None, forbid_tap=False):
     global bad
     a = r['action']
-    print(f"{n}. {a['type']:<11} {a['value']!r:<40} continue={r.get('continue')}  ({r.get('model')}/{r.get('route')})")
+    print(f"{n}. {a['type']:<11} {a['value']!r:<40} continue={r.get('continue')}  ({r.get('model')}/{r.get('route')}, "
+          f"{times[-1]:.1f}s total, model {r.get('ms', 0)/1000:.1f}s)")
     print(f"   says: {r['say']}")
     if r.get('error'):
         print('   ERROR:', r['error'][:300]); bad += 1
@@ -79,4 +92,7 @@ for d, v in [('telangana', 'female'), ('rayalaseema', 'male')]:
         if len(mp3) < 2000: bad += 1
     except Exception as e:
         print(f'{d:<12} FAILED: {e}'); bad += 1
+if times:
+    t = sorted(times)
+    print(f'\nSpeed: {len(t)} replies, median {t[len(t)//2]:.1f}s, slowest {t[-1]:.1f}s (first one includes server wake-up)')
 print('\nAll good ✅' if bad == 0 else f'\n{bad} problem(s) above ❗ send this output to Claude')

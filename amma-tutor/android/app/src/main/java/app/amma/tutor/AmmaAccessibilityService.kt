@@ -50,8 +50,25 @@ class AmmaAccessibilityService : AccessibilityService() {
         addBubble()
     }
 
+    @Volatile private var lastChange = 0L
+
+    /** Speed: instead of a fixed wait, go on as soon as the screen stops changing (min..max ms). */
+    private fun whenSettled(minMs: Long, maxMs: Long, then: () -> Unit) {
+        val start = System.currentTimeMillis()
+        val check = object : Runnable {
+            override fun run() {
+                val now = System.currentTimeMillis()
+                val quiet = now - lastChange >= 600
+                if ((now - start >= minMs && quiet) || now - start >= maxMs) then() else mainHandler.postDelayed(this, 200)
+            }
+        }
+        mainHandler.postDelayed(check, minOf(minMs, 300))
+    }
+
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
-        if (e == null || e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (e == null) return
+        if (e.packageName?.toString() != packageName) lastChange = System.currentTimeMillis()
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = e.packageName?.toString() ?: return
         if (pkg.contains("inputmethod") || pkg.contains("keyboard")) return
         currentPkg = pkg
@@ -135,6 +152,7 @@ class AmmaAccessibilityService : AccessibilityService() {
         if (cloudEar.busy) { cloudEar.cancel(); setBubble("అమ్మ\n🎤", orange); return }
         if (Apps.isMoney(currentPkg)) { Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను సహాయం చేయను. అబ్బాయిని అడగండి."); return }
         setBubble("వింటు\nన్నా", green)
+        Assistant.warmUp()
         if (CloudVoice.on) {
             // Gemini hears her voice directly: understands every dialect and Telugu-English mix
             cloudEar.record(onState = { s -> if (s == "thinking") setBubble("ఆలో\nచిస్తు", orange) }) { wav ->
@@ -176,15 +194,16 @@ class AmmaAccessibilityService : AccessibilityService() {
             Store.logTask("$n. ${r.action} '${r.value}' cont=${r.cont} | ${r.say}")
             Assistant.perform(this, r)
             if (!r.cont || n >= 25) { taskOn = false; setBubble("అమ్మ\n🎤", orange); return }
-            // apps on a slow phone need time to open; other steps need less
-            val wait = if (r.action == "open_app") 4500L else 2500L
-            mainHandler.postDelayed({
-                if (!taskOn) return@postDelayed
+            setBubble("${n}/25\n✋ ఆపు", green)
+            // apps on a slow phone need time to open; go on as soon as the screen is still
+            val (minW, maxW) = if (r.action == "open_app") 1500L to 6000L else 500L to 3500L
+            whenSettled(minW, maxW) {
+                if (!taskOn) return@whenSettled
                 val (app, screen) = readScreen()
                 if ((screen.isEmpty() || currentPkg == packageName) && !retried) {
                     // still loading (or our own app is still in front): look once more
-                    mainHandler.postDelayed({ if (taskOn) step(n, Reply("", "none", "", false, true), true) }, 2500)
-                    return@postDelayed
+                    whenSettled(1000, 3000) { if (taskOn) step(n, Reply("", "none", "", false, true), true) }
+                    return@whenSettled
                 }
                 Store.logTask("   screen[$app]: " + screen.take(12).joinToString(" · "))
                 // stuck check: same screen 3 times in a row means the AI is going round in circles
@@ -194,15 +213,15 @@ class AmmaAccessibilityService : AccessibilityService() {
                     taskOn = false; setBubble("అమ్మ\n🎤", orange)
                     Store.logTask("   stopped: screen not changing")
                     Speaker.say("అమ్మా, ఇక్కడ ముందుకు వెళ్లలేకపోతున్నా. స్క్రీన్ చూసి, మళ్ళీ అడగండి.")
-                    return@postDelayed
+                    return@whenSettled
                 }
-                if (Apps.isMoney(currentPkg)) { taskOn = false; setBubble("అమ్మ\n🎤", orange); Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను చేయను."); return@postDelayed }
+                if (Apps.isMoney(currentPkg)) { taskOn = false; setBubble("అమ్మ\n🎤", orange); Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను చేయను."); return@whenSettled }
                 Assistant.handle(this, goal, "telugu", screen, app, goal = goal, step = n + 1) { next ->
                     if (!taskOn) return@handle
                     if (next.say.isNotBlank()) Speaker.say(next.say)
                     step(n + 1, next)
                 }
-            }, wait)
+            }
         }
         step(1, first)
     }

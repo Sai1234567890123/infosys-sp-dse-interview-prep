@@ -13,7 +13,7 @@ Settings (environment variables):
   DAILY_LIMIT       max replies per day before refusing, protects the credits (default 400)
   MOCK=1            fake replies, for testing without a key
 """
-import base64, datetime, hmac, json, logging, os, threading
+import base64, datetime, hmac, json, logging, os, threading, time
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
@@ -31,6 +31,16 @@ DAILY_LIMIT = int(os.environ.get('DAILY_LIMIT', '400'))
 MOCK = os.environ.get('MOCK') == '1'
 
 app = FastAPI(title='Amma tutor')
+
+
+@app.on_event('startup')
+def _warm():
+    # build the Gemini client while the container starts, not on her first question
+    try:
+        if not os.environ.get('MOCK'):
+            client(routes()[0])
+    except Exception as e:  # never block startup
+        logging.getLogger('amma').warning('warm-up skipped: %s', e)
 IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
 MAX_STEPS = int(os.environ.get('MAX_STEPS', '25'))
 import re
@@ -39,6 +49,8 @@ DANGER = re.compile(r'\b(send|call|video call|voice call|pay|buy|order|place ord
                     r'పంపు|పంపండి|కాల్ చేయ|కొను|కొనండి|ఆర్డర్|చెల్లించు|తొలగించు', re.I)
 _clients = {}
 _working = None          # (route, model) that last worked
+_no_think = set()        # (route, model) combos that refused a thinking setting
+THINKING = os.environ.get('THINKING', 'on')   # 'off' = never send a thinking setting
 _last_error = ''
 _count = {'day': '', 'n': 0}
 _lock = threading.Lock()
@@ -86,12 +98,20 @@ def client(route):
     return _clients[route]
 
 
-async def generate(prompt, image=None, audio=None):
+async def generate(prompt, image=None, audio=None, level='MINIMAL'):
     """Try the route+model that worked last, then every other combination. Returns (text, route, model)."""
     global _working, _last_error
     from google.genai import types
-    cfg = types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.6, max_output_tokens=600,
-                                      response_mime_type='application/json')
+    def cfg_for(model, think=True):
+        kw = dict(system_instruction=SYSTEM, temperature=0.6, max_output_tokens=400,
+                  response_mime_type='application/json')
+        # speed: little or no "thinking". Gemini 3.x takes a level, 2.5 takes a token budget.
+        if think and THINKING != 'off':
+            if model.startswith('gemini-2.5'):
+                kw['thinking_config'] = types.ThinkingConfig(thinking_budget=0 if level == 'MINIMAL' else 512)
+            else:
+                kw['thinking_config'] = types.ThinkingConfig(thinking_level=level)
+        return types.GenerateContentConfig(**kw)
     combos = [(r, m) for m in [MODEL] + FALLBACKS for r in routes()]
     if _working in combos:
         combos.remove(_working); combos.insert(0, _working)
@@ -107,7 +127,15 @@ async def generate(prompt, image=None, audio=None):
             if audio:
                 parts.append(types.Part.from_bytes(data=audio, mime_type='audio/wav'))
             contents = parts + [prompt] if parts else prompt
-            r = await client(route).aio.models.generate_content(model=model, contents=contents, config=cfg)
+            try:
+                r = await client(route).aio.models.generate_content(model=model, contents=contents,
+                                                                    config=cfg_for(model, (route, model) not in _no_think))
+            except Exception as e:
+                if 'thinking' not in str(e).lower() or (route, model) in _no_think:
+                    raise
+                _no_think.add((route, model))   # this model doesn't take a thinking setting: retry without
+                r = await client(route).aio.models.generate_content(model=model, contents=contents,
+                                                                    config=cfg_for(model, False))
             if _working != (route, model):
                 log.info('using %s via %s', model, route)
             _working = (route, model)
@@ -143,6 +171,23 @@ def health():
             'mock': MOCK, 'used_today': _count['n'], 'limit': DAILY_LIMIT}
 
 
+def mock_reply(body):
+    """Scripted replies for the emulator test (MOCK=1): exercises task mode with no Gemini."""
+    def r(say, typ='none', val='', cont=False):
+        return {'say': say, 'action': {'type': typ, 'value': val}, 'continue': cont and body.step < MAX_STEPS,
+                'heard': body.text, 'lesson_done': False, 'model': 'mock', 'route': 'mock', 'ms': 1}
+    if body.goal:   # task: open Settings, tap Display (or the first safe item), then stop
+        if body.step <= 1:
+            want = next((x for x in body.screen if 'display' in x.lower()), None) or \
+                   next((x for x in body.screen if x and not x.startswith('[') and not DANGER.search(x)), '')
+            return r('డిస్ప్లే నొక్కుతున్నాను.', 'tap', want, True)
+        return r('అయిపోయింది అమ్మా. ఇదే డిస్ప్లే సెట్టింగ్.', 'none', '', False)
+    t = body.text.lower()
+    if 'settings' in t or 'సెట్టింగ్' in t:
+        return r('సరే అమ్మా, సెట్టింగ్స్ తెరుస్తున్నాను.', 'open_app', 'settings', True)
+    return r(f'అమ్మా, మీరు అన్నది: {body.text}. బాగుంది!' + (' (ఫోటో వచ్చింది)' if body.image else ''))
+
+
 @app.post('/chat')
 async def chat(body: ChatIn, x_passcode: str = Header(default='')):
     if not allowed(x_passcode):
@@ -151,8 +196,7 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
         return {'say': 'అమ్మా, ఈ రోజుకి సరిపోయింది. రేపు మళ్ళీ మాట్లాడుకుందాం.', 'action': {'type': 'none', 'value': ''},
                 'lesson_done': False}
     if MOCK:
-        return {'say': f'అమ్మా, మీరు అన్నది: {body.text}. బాగుంది!' + (' (ఫోటో వచ్చింది)' if body.image else ''),
-                'action': {'type': 'none', 'value': ''}, 'continue': False, 'lesson_done': False}
+        return mock_reply(body)
     audio = None
     if body.audio:
         try:
@@ -173,8 +217,11 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
                           body.lesson, body.progress, body.mode, body.goal, body.step, bool(image),
                           datetime.datetime.now(IST).strftime('%Y-%m-%d %H:%M %A'), bool(audio),
                           body.dialect, body.family)
+    t0 = time.monotonic()
+    # tasks and photos get a little thinking (better steps); plain chat gets the fastest setting
+    level = 'LOW' if (body.goal or image) else 'MINIMAL'
     try:
-        text, route, model = await generate(prompt, image, audio)
+        text, route, model = await generate(prompt, image, audio, level)
     except Exception as e:  # never crash the phone; it says a gentle message, Settings shows `error`
         return {'say': 'అమ్మా, ఒక్క నిమిషం, ఇంటర్నెట్ సరిగా లేదు. మళ్ళీ చెప్పండి.',
                 'action': {'type': 'none', 'value': ''}, 'lesson_done': False, 'error': str(e)[:1500]}
@@ -197,7 +244,8 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
             'action': {'type': str(act.get('type') or 'none'), 'value': str(act.get('value') or '')},
             'continue': bool(out.get('continue')) and body.step < MAX_STEPS,
             'heard': str(out.get('heard') or ''),
-            'lesson_done': bool(out.get('lesson_done')), 'model': model, 'route': route}
+            'lesson_done': bool(out.get('lesson_done')), 'model': model, 'route': route,
+            'ms': int((time.monotonic() - t0) * 1000)}
 
 
 class TtsIn(BaseModel):

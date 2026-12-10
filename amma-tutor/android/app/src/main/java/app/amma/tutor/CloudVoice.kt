@@ -14,7 +14,11 @@ import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -26,7 +30,7 @@ import kotlin.math.sqrt
  * If the internet or server fails, the phone's own Telugu voice speaks instead.
  */
 object CloudVoice {
-    private class Item(val text: String, val lang: String, val onDone: (() -> Unit)?, val gen: Int)
+    private class Item(val text: String, val lang: String, val onDone: (() -> Unit)?, val gen: Int, val file: Future<File?>)
 
     private lateinit var app: Context
     private val queue = LinkedBlockingQueue<Item>()
@@ -43,7 +47,35 @@ object CloudVoice {
         thread(name = "cloud-voice", isDaemon = true) { while (true) runCatching { work(queue.take()) } }
     }
 
-    fun say(text: String, lang: String, onDone: (() -> Unit)?) { queue.add(Item(text, lang, onDone, gen)) }
+    private val pool = Executors.newFixedThreadPool(2)
+    private val inflight = ConcurrentHashMap<String, Future<File?>>()
+
+    /** Speed: split a reply into sentences and fetch them all at once, so the first sentence
+     *  starts playing while the rest are still being made. */
+    fun say(text: String, lang: String, onDone: (() -> Unit)?) {
+        val parts = sentences(text)
+        parts.forEachIndexed { i, t -> queue.add(Item(t, lang, if (i == parts.lastIndex) onDone else null, gen, prefetch(t, lang))) }
+    }
+
+    fun sentences(text: String): List<String> {
+        val out = mutableListOf<String>()
+        for (raw in text.split(Regex("(?<=[.!?।])\\s+"))) {
+            val t = raw.trim(); if (t.isEmpty()) continue
+            if (out.isNotEmpty() && (out.last().length < 25 || t.length < 12)) out[out.lastIndex] = out.last() + " " + t else out.add(t)
+        }
+        return out.ifEmpty { listOf(text) }
+    }
+
+    fun prefetch(text: String, lang: String): Future<File?> {
+        val k = key(text, lang)
+        return inflight.computeIfAbsent(k) { pool.submit(Callable { try { fetch(text, lang) } finally { inflight.remove(k) } }) }
+    }
+
+    private fun key(text: String, lang: String): String {
+        val code = if (lang.startsWith("en")) "en-IN" else "te-IN"
+        return MessageDigest.getInstance("SHA-1").digest("$text|${Store.dialect}|${Store.voiceName}|$code".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
 
     fun stop() {
         gen++; queue.clear()
@@ -53,7 +85,7 @@ object CloudVoice {
 
     private fun work(it: Item) {
         if (it.gen != gen) return
-        val f = runCatching { fetch(it.text, it.lang) }.getOrNull()
+        val f = runCatching { it.file.get(40, TimeUnit.SECONDS) }.getOrNull()
         if (it.gen != gen) return
         if (f == null) {   // fall back to the phone's own voice
             val done = CountDownLatch(1)
@@ -78,10 +110,8 @@ object CloudVoice {
 
     private fun fetch(text: String, lang: String): File? {
         val code = if (lang.startsWith("en")) "en-IN" else "te-IN"
-        val key = MessageDigest.getInstance("SHA-1").digest("$text|${Store.dialect}|${Store.voiceName}|$code".toByteArray())
-            .joinToString("") { "%02x".format(it) }
         val dir = File(app.cacheDir, "tts").apply { mkdirs() }
-        val f = File(dir, "$key.mp3")
+        val f = File(dir, "${key(text, lang)}.mp3")
         if (f.exists() && f.length() > 0) return f
         val c = URL(Store.serverUrl + "/tts").openConnection() as HttpURLConnection
         c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 10000; c.readTimeout = 30000
@@ -92,7 +122,8 @@ object CloudVoice {
         if (c.responseCode != 200) return null
         val mp3 = JSONObject(c.inputStream.bufferedReader().use { r -> r.readText() }).optString("mp3")
         if (mp3.isEmpty()) return null
-        f.writeBytes(Base64.decode(mp3, Base64.DEFAULT))
+        val tmp = File(dir, "${f.name}.part")
+        tmp.writeBytes(Base64.decode(mp3, Base64.DEFAULT)); tmp.renameTo(f)
         return f
     }
 }
