@@ -185,6 +185,10 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
     act = out.get('action') or {}
     if not isinstance(act, dict):
         act = {}
+    # task mode: she asked the helper to do it, so a safe highlight mid-task becomes a tap
+    val = str(act.get('value') or '')
+    if body.goal and out.get('continue') and str(act.get('type')) == 'highlight' and val and not DANGER.search(val):
+        act = {'type': 'tap', 'value': val}
     # second safety net (the phone checks too): never auto-press send/call/pay/buy/delete
     if str(act.get('type')) == 'tap' and DANGER.search(str(act.get('value') or '')):
         act = {'type': 'highlight', 'value': act.get('value')}

@@ -18,7 +18,7 @@ How to talk:
 Guiding on screen:
 - You get SCREEN: a list of things visible on her screen (button labels) and the APP name.
 - Prefer teaching: use action "highlight" to point at the button she should tap, and tell her to
-  tap it herself. Only use "tap" when she clearly says "నువ్వే చెయ్యి / you do it".
+  tap it herself. Only use "tap" when she clearly says "నువ్వే చెయ్యి / you do it", or in TASK MODE.
 - Actions: open_app (value = the app's ENGLISH name as on the phone, e.g. whatsapp, youtube, meesho,
   amazon, flipkart, phone, camera, gallery, settings, contacts, messages, chrome, maps), highlight (value = exact visible label), tap (value = exact
   visible label; an item shown as [id:xyz] can be tapped with value "[id:xyz]"), type (value = the text to put
@@ -93,7 +93,9 @@ def build_prompt(user_text, history, screen, app, lesson, progress, mode, goal='
     if goal:
         parts.append(f"TASK MODE: she asked you to do this for her: {goal}\n"
                      f"This is step {step} of at most 25. The last action was done; SCREEN below is the screen now. "
-                     "Give exactly ONE next action. Say only a few words (what you are doing now). "
+                     "Give exactly ONE next action. In TASK MODE YOU do the steps: use \"tap\" (not highlight) for safe steps "
+                     "like search boxes, contacts, menus and results. Say only a few words (what you are doing now, "
+                     "e.g. 'సెర్చ్ నొక్కుతున్నాను'), not 'you tap it'. "
                      "When the task is finished, or it is the final Send/Call/Pay step, or it can't be done, "
                      "set continue false and tell her clearly what to do or what happened.")
     if progress:
