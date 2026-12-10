@@ -31,6 +31,8 @@ DAILY_LIMIT = int(os.environ.get('DAILY_LIMIT', '400'))
 MOCK = os.environ.get('MOCK') == '1'
 
 app = FastAPI(title='Amma tutor')
+IST = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+MAX_STEPS = int(os.environ.get('MAX_STEPS', '25'))
 import re
 DANGER = re.compile(r'\b(send|call|video call|voice call|pay|buy|order|place order|checkout|proceed to pay|delete|'
                     r'block|install|share|forward|remove|uninstall)\b|'
@@ -56,6 +58,9 @@ class ChatIn(BaseModel):
     progress: str = ''
     mode: str = 'telugu'
     image: str = ''        # base64 JPEG from her camera (guided vision)
+    audio: str = ''        # base64 WAV of her voice (cloud voice mode: Gemini hears her directly)
+    dialect: str = 'standard'
+    family: list[str] = [] # names of family members she can call, e.g. ["అబ్బాయి", "అమ్మాయి"]
     goal: str = ''         # task mode: what she asked the helper to do
     step: int = 0
 
@@ -81,7 +86,7 @@ def client(route):
     return _clients[route]
 
 
-async def generate(prompt, image=None):
+async def generate(prompt, image=None, audio=None):
     """Try the route+model that worked last, then every other combination. Returns (text, route, model)."""
     global _working, _last_error
     from google.genai import types
@@ -96,7 +101,12 @@ async def generate(prompt, image=None):
         if route in dead:
             continue
         try:
-            contents = [types.Part.from_bytes(data=image, mime_type='image/jpeg'), prompt] if image else prompt
+            parts = []
+            if image:
+                parts.append(types.Part.from_bytes(data=image, mime_type='image/jpeg'))
+            if audio:
+                parts.append(types.Part.from_bytes(data=audio, mime_type='audio/wav'))
+            contents = parts + [prompt] if parts else prompt
             r = await client(route).aio.models.generate_content(model=model, contents=contents, config=cfg)
             if _working != (route, model):
                 log.info('using %s via %s', model, route)
@@ -143,6 +153,14 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
     if MOCK:
         return {'say': f'అమ్మా, మీరు అన్నది: {body.text}. బాగుంది!' + (' (ఫోటో వచ్చింది)' if body.image else ''),
                 'action': {'type': 'none', 'value': ''}, 'continue': False, 'lesson_done': False}
+    audio = None
+    if body.audio:
+        try:
+            audio = base64.b64decode(body.audio)
+        except ValueError:
+            raise HTTPException(400, 'bad audio')
+        if len(audio) > 3_000_000:
+            raise HTTPException(413, 'audio too long')
     image = None
     if body.image:
         try:
@@ -153,9 +171,10 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
             raise HTTPException(413, 'photo too big')
     prompt = build_prompt(body.text, [t.model_dump() for t in body.history], body.screen, body.app,
                           body.lesson, body.progress, body.mode, body.goal, body.step, bool(image),
-                          datetime.date.today().isoformat())
+                          datetime.datetime.now(IST).strftime('%Y-%m-%d %H:%M %A'), bool(audio),
+                          body.dialect, body.family)
     try:
-        text, route, model = await generate(prompt, image)
+        text, route, model = await generate(prompt, image, audio)
     except Exception as e:  # never crash the phone; it says a gentle message, Settings shows `error`
         return {'say': 'అమ్మా, ఒక్క నిమిషం, ఇంటర్నెట్ సరిగా లేదు. మళ్ళీ చెప్పండి.',
                 'action': {'type': 'none', 'value': ''}, 'lesson_done': False, 'error': str(e)[:1500]}
@@ -166,11 +185,39 @@ async def chat(body: ChatIn, x_passcode: str = Header(default='')):
     act = out.get('action') or {}
     if not isinstance(act, dict):
         act = {}
+    # task mode: she asked the helper to do it, so a safe highlight mid-task becomes a tap
+    val = str(act.get('value') or '')
+    if body.goal and out.get('continue') and str(act.get('type')) == 'highlight' and val and not DANGER.search(val):
+        act = {'type': 'tap', 'value': val}
     # second safety net (the phone checks too): never auto-press send/call/pay/buy/delete
     if str(act.get('type')) == 'tap' and DANGER.search(str(act.get('value') or '')):
         act = {'type': 'highlight', 'value': act.get('value')}
         out['continue'] = False
     return {'say': str(out.get('say') or 'అమ్మా, మళ్ళీ చెప్పండి.'),
             'action': {'type': str(act.get('type') or 'none'), 'value': str(act.get('value') or '')},
-            'continue': bool(out.get('continue')) and body.step < 8,
+            'continue': bool(out.get('continue')) and body.step < MAX_STEPS,
+            'heard': str(out.get('heard') or ''),
             'lesson_done': bool(out.get('lesson_done')), 'model': model, 'route': route}
+
+
+class TtsIn(BaseModel):
+    text: str
+    dialect: str = 'standard'
+    voice: str = 'female'
+    lang: str = 'te-IN'
+
+
+@app.post('/tts')
+async def speak(body: TtsIn, x_passcode: str = Header(default='')):
+    """Telugu speech in her chosen dialect (Gemini TTS). The phone falls back to its own voice on error."""
+    if not allowed(x_passcode):
+        raise HTTPException(401, 'wrong passcode')
+    if MOCK:
+        return {'mp3': '', 'mock': True}
+    import asyncio, tts
+    try:
+        mp3 = await asyncio.to_thread(tts.synth, body.text[:1500], body.dialect, body.voice, body.lang)
+    except Exception as e:
+        log.warning('tts error: %s', e)
+        raise HTTPException(502, f'tts failed: {type(e).__name__}: {str(e)[:300]}')
+    return {'mp3': base64.b64encode(mp3).decode()}

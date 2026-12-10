@@ -25,7 +25,8 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action == Intent.ACTION_BOOT_COMPLETED) { schedule(c); return }
+        if (i.action == Intent.ACTION_BOOT_COMPLETED) { Store.init(c); schedule(c); Reminders.rescheduleAll(c); return }
+        if (i.action == "app.amma.tutor.ITEM") { Store.init(c); Reminders.fire(c, i.getIntExtra("id", -1)); return }
         val nm = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel("remind", "Daily lesson", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(c, 8, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
