@@ -60,14 +60,15 @@ crashcheck
 home_top
 typein "settings%sdisplay"; sleep 20
 shot task_settings_display
-ui has "Display" || true
+ui has "Brightness level" || ui has "Dark theme" || { echo "FAIL: task did not open Display"; fails=$((fails+1)); }
 crashcheck
 
 # 6. Floating helper button over other apps
 adb shell input keyevent KEYCODE_HOME; sleep 2; shot bubble_on_homescreen
 
 # 7. Lessons
-home_top; adb shell input swipe 500 1500 500 700 400; sleep 1
+home_top; adb shell input keyevent KEYCODE_BACK; adb shell am start -n $PKG/.MainActivity >/dev/null; sleep 1
+adb shell input swipe 500 1600 500 500 400; sleep 1; adb shell input swipe 500 1600 500 900 400; sleep 1
 ui tap "అన్ని పాఠాలు"; sleep 3; shot lessons_list
 adb shell input keyevent KEYCODE_BACK; sleep 1
 ui tap "ఈరోజు పాఠం"; sleep 4; shot lesson_today

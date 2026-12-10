@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         ReminderReceiver.schedule(this)
         Assistant.warmUp()
 
-        val root = column()
+        val root = column().apply { isFocusableInTouchMode = true; requestFocus() }   // keyboard stays closed until she taps the box
         greet = label("", 30f, C.orange, bold = true).apply { gravity = Gravity.CENTER }
         root.addView(greet)
         root.addView(label(SimpleDateFormat("EEEE, d MMMM", Locale("te", "IN")).format(Date()), 18f, C.grey).apply { gravity = Gravity.CENTER })

@@ -177,7 +177,7 @@ def mock_reply(body):
         return {'say': say, 'action': {'type': typ, 'value': val}, 'continue': cont and body.step < MAX_STEPS,
                 'heard': body.text, 'lesson_done': False, 'model': 'mock', 'route': 'mock', 'ms': 1}
     if body.goal:   # task: open Settings, tap Display (or the first safe item), then stop
-        if body.step <= 1:
+        if body.step <= 2:   # the phone sends step 2 first (step 1 was opening the app)
             want = next((x for x in body.screen if 'display' in x.lower()), None) or \
                    next((x for x in body.screen if x and not x.startswith('[') and not DANGER.search(x)), '')
             return r('డిస్ప్లే నొక్కుతున్నాను.', 'tap', want, True)
