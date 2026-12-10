@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Bundle
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -114,7 +115,10 @@ class AmmaAccessibilityService : AccessibilityService() {
     private fun setBubble(text: String, color: Int) { bubble?.text = text; bubble?.background = round(color) }
 
     /** Tap on the floating button: listen in Telugu, then answer and act. */
+    @Volatile private var taskOn = false
+
     fun talk() {
+        if (taskOn) { taskOn = false; Speaker.stop(); Speaker.say("సరే అమ్మా, ఆపేశాను."); setBubble("అమ్మ\n🎤", orange); return }
         if (ear.busy) { ear.cancel(); setBubble("అమ్మ\n🎤", orange); return }
         if (Apps.isMoney(currentPkg)) { Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను సహాయం చేయను. అబ్బాయిని అడగండి."); return }
         setBubble("వింటు\nన్నా", green)
@@ -124,9 +128,57 @@ class AmmaAccessibilityService : AccessibilityService() {
             val (app, screen) = readScreen()
             Assistant.handle(this, text, "telugu", screen, app) { r ->
                 Speaker.say(r.say)
-                Assistant.perform(this, r)
+                if (r.cont) runTask(text, r) else Assistant.perform(this, r)
             }
         }
+    }
+
+    /**
+     * Task mode: do a job that needs several steps (open WhatsApp, find the chat, type the message).
+     * One action per step, the screen is read again after each, at most 8 steps. It never presses
+     * Send/Call/Pay/Delete itself: it lights that button up and she presses it.
+     * Tap the floating button to stop.
+     */
+    fun runTask(goal: String, first: Reply) {
+        taskOn = true
+        setBubble("ఆపు\n✋", green)
+        fun step(n: Int, r: Reply) {
+            if (!taskOn) return
+            Assistant.perform(this, r)
+            if (!r.cont || n >= 8) { taskOn = false; setBubble("అమ్మ\n🎤", orange); return }
+            mainHandler.postDelayed({
+                if (!taskOn) return@postDelayed
+                val (app, screen) = readScreen()
+                if (Apps.isMoney(currentPkg)) { taskOn = false; setBubble("అమ్మ\n🎤", orange); Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను చేయను."); return@postDelayed }
+                Assistant.handle(this, goal, "telugu", screen, app, goal = goal, step = n + 1) { next ->
+                    if (!taskOn) return@handle
+                    if (next.say.isNotBlank()) Speaker.say(next.say)
+                    step(n + 1, next)
+                }
+            }, 2200)
+        }
+        step(1, first)
+    }
+
+    /** Type text into the box on screen (she asked the helper to write a message). */
+    fun typeText(text: String): Boolean {
+        if (Apps.isMoney(currentPkg)) return false
+        val root = rootInActiveWindow ?: return false
+        var box: AccessibilityNodeInfo? = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { it.isEditable }
+        if (box == null) walk(root, 0) { n -> if (box == null && n.isEditable && n.isVisibleToUser && !n.isPassword) box = n }
+        val b = box ?: return false
+        if (b.isPassword) return false
+        b.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        return b.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+    }
+
+    fun scroll(down: Boolean): Boolean {
+        val root = rootInActiveWindow ?: return false
+        var list: AccessibilityNodeInfo? = null
+        walk(root, 0) { n -> if (list == null && n.isScrollable && n.isVisibleToUser) list = n }
+        val l = list ?: return false
+        return l.performAction(if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
     }
 
     /** Visible button names (and, outside chat apps, visible text) for the AI to guide her. */

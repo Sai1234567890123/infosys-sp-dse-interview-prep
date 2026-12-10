@@ -11,7 +11,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class Reply(val say: String, val action: String = "none", val value: String = "", val lessonDone: Boolean = false)
+class Reply(val say: String, val action: String = "none", val value: String = "", val lessonDone: Boolean = false, val cont: Boolean = false)
 
 /**
  * The brain. Simple commands are handled on the phone with no internet (open WhatsApp, back,
@@ -23,16 +23,23 @@ object Assistant {
 
     private val openWords = listOf("తెరు", "తెరవ", "తీయ", "ఓపెన్", "పెట్టు", "చూపించు", "వెళ్ళు", "వెళ్లు", "open", "start", "చేయి", "చెయ్యి", "చెయ్")
 
-    fun handle(ctx: Context, text: String, mode: String, screen: List<String>, app: String, cb: (Reply) -> Unit) {
-        Store.countTalk()
-        if (mode == "telugu") offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
+    /** Words that mean "do it for me": the AI may run several steps (task mode). */
+    private val dangerous = listOf("send", "పంపు", "పంపండి", "call", "కాల్", "video", "వీడియో", "pay", "చెల్లించు",
+        "delete", "తొలగించు", "block", "install", "report", "share", "forward", "remove", "uninstall")
+
+    fun isDangerous(label: String): Boolean { val l = label.lowercase(); return dangerous.any { l.contains(it) } }
+
+    fun handle(ctx: Context, text: String, mode: String, screen: List<String>, app: String,
+               image: String = "", goal: String = "", step: Int = 0, cb: (Reply) -> Unit) {
+        if (step == 0) Store.countTalk()
+        if (mode == "telugu" && image.isEmpty() && goal.isEmpty()) offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
         if (Store.serverUrl.isEmpty()) {
             cb(Reply("అమ్మా, ఈ ప్రశ్నకి ఇంటర్నెట్ సహాయం కావాలి. అబ్బాయిని సెట్టింగ్స్‌లో సర్వర్ పెట్టమని చెప్పండి.")); return
         }
         val lesson = Lessons.byId(Store.currentLesson)?.title ?: ""
         Thread {
-            val r = online(text, mode, screen, app, lesson)
-            remember(text, r.say)
+            val r = online(text, mode, screen, app, lesson, image, goal, step)
+            if (goal.isEmpty()) remember(text, r.say)
             mainHandler.post { cb(r) }
         }.start()
     }
@@ -67,6 +74,8 @@ object Assistant {
             return Reply("అమ్మా, మీరు ${Lessons.all.size} పాఠాల్లో $d పూర్తి చేశారు. మీకు ${Store.xp} పాయింట్లు ఉన్నాయి." +
                 (if (next != null) " తర్వాతి పాఠం: $next." else " అన్ని పాఠాలు పూర్తయ్యాయి! చాలా బాగా చేశారు."))
         }
+        if (has(t, "ఇది ఏంటి", "ఇది ఏమిటి", "కెమెరాతో చూ", "కెమెరాలో చూ", "ఎక్స్‌పైరీ", "ఎక్స్పైరీ", "గడువు తేదీ", "expiry", "what is this"))
+            return Reply("సరే అమ్మా, కెమెరా తెరుస్తున్నా. చూపించి అడగండి.", "vision")
         if (has(t, "పాఠం", "నేర్పించు", "నేర్పు", "lesson", "class")) return Reply("సరే అమ్మా, పాఠం మొదలుపెడదాం.", "lesson")
         if (has(t, "ఇంగ్లీష్", "english")) return null  // let the AI teach English
         val app = Apps.detect(t)
@@ -74,15 +83,17 @@ object Assistant {
         return null
     }
 
-    private fun online(text: String, mode: String, screen: List<String>, app: String, lesson: String): Reply {
+    private fun online(text: String, mode: String, screen: List<String>, app: String, lesson: String,
+                       image: String, goal: String, step: Int): Reply {
         return try {
             val body = JSONObject()
                 .put("text", text).put("mode", mode).put("app", app).put("lesson", lesson)
                 .put("progress", Store.summary())
                 .put("screen", JSONArray(screen))
                 .put("history", JSONArray(history.map { JSONObject().put("role", it.first).put("text", it.second) }))
+                .put("image", image).put("goal", goal).put("step", step)
             val c = URL(Store.serverUrl + "/chat").openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = 30000; c.doOutput = true
+            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = if (image.isEmpty()) 30000 else 60000; c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("X-Passcode", Store.passcode)
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -90,7 +101,8 @@ object Assistant {
             if (c.responseCode != 200) return Reply("అమ్మా, ఇప్పుడు సర్వర్ పని చేయడం లేదు. కాసేపాగి మళ్ళీ అడగండి.")
             val o = JSONObject(c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
             val a = o.optJSONObject("action") ?: JSONObject()
-            Reply(o.optString("say", "అమ్మా, మళ్ళీ చెప్పండి."), a.optString("type", "none"), a.optString("value", ""), o.optBoolean("lesson_done"))
+            Reply(o.optString("say", "అమ్మా, మళ్ళీ చెప్పండి."), a.optString("type", "none"), a.optString("value", ""),
+                o.optBoolean("lesson_done"), o.optBoolean("continue"))
         } catch (e: Exception) {
             Reply("అమ్మా, ఇంటర్నెట్ లేదు. వైఫై లేదా మొబైల్ డేటా ఆన్ చేసి మళ్ళీ అడగండి.")
         }
@@ -104,7 +116,15 @@ object Assistant {
             "back" -> svc?.back() ?: needHelper()
             "home" -> svc?.home() ?: needHelper()
             "highlight" -> if (svc == null) needHelper() else if (!svc.highlight(r.value)) Speaker.say("అమ్మా, ఆ బటన్ స్క్రీన్ మీద కనబడలేదు.")
-            "tap" -> if (svc == null) needHelper() else if (!svc.tap(r.value)) Speaker.say("అమ్మా, ఆ బటన్ నేను నొక్కలేకపోయాను.")
+            "tap" -> when {
+                svc == null -> needHelper()
+                isDangerous(r.value) -> { svc.highlight(r.value); Speaker.say("అమ్మా, పేరు సరిగ్గా ఉందో చూసి, మెరుస్తున్న బటన్ మీరే నొక్కండి.") }
+                !svc.tap(r.value) -> Speaker.say("అమ్మా, ఆ బటన్ నేను నొక్కలేకపోయాను.")
+            }
+            "type" -> if (svc == null) needHelper() else if (!svc.typeText(r.value)) Speaker.say("అమ్మా, టైప్ చేసే పెట్టె దొరకలేదు.")
+            "scroll_down" -> svc?.scroll(true) ?: needHelper()
+            "scroll_up" -> svc?.scroll(false) ?: needHelper()
+            "vision" -> ctx.startActivity(Intent(ctx, VisionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "stop" -> Speaker.stop()
             "lesson" -> ctx.startActivity(Intent(ctx, LessonActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
