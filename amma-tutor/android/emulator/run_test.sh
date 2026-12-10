@@ -53,12 +53,12 @@ typein "time"; sleep 3; shot typed_time_offline
 # 3. Typed question answered by the (fake) AI server
 typein "hello%samma"; sleep 4; shot typed_ai_reply
 # 4. Example chip
-ui tap "ఇప్పుడు టైం ఎంత"; sleep 3; shot chip_time
+ui tap "వాట్సాప్‌లో ఫోటో"; sleep 4; shot chip_example
 crashcheck
 
 # 5. Task mode: the helper opens Android Settings and taps Display by itself
 home_top
-typein "settings%sdisplay"; sleep 18
+typein "settings%sdisplay"; sleep 20
 shot task_settings_display
 ui has "Display" || true
 crashcheck

@@ -74,7 +74,8 @@ class AmmaAccessibilityService : AccessibilityService() {
         currentPkg = pkg
         watcher?.invoke(pkg)
         // hide the button inside payment apps so she can't ask for help there by mistake
-        bubble?.visibility = if (Apps.isMoney(pkg)) View.GONE else View.VISIBLE
+        // and inside our own app, which has its own big mic (the bubble would cover its buttons)
+        bubble?.visibility = if (Apps.isMoney(pkg) || (pkg == packageName && !taskOn)) View.GONE else View.VISIBLE
     }
 
     override fun onInterrupt() {}

@@ -89,7 +89,7 @@ class MainActivity : Activity() {
         super.onResume()
         greet.text = greeting()
         val done = Store.done().size; val total = Lessons.all.size.coerceAtLeast(1)
-        stats.text = "⭐ ${Store.xp} పాయింట్లు     🔥 ${Store.streak} రోజులు     ✅ $done/$total"
+        stats.text = "⭐ ${Store.xp}    🔥 ${Store.streak} రోజులు    ✅ $done/$total పాఠాలు"
         bar.max = total; bar.progress = done
         nextLesson.text = "▶ తర్వాతి పాఠం: " + (Lessons.next()?.title ?: "అన్నీ పూర్తి ✅")
         val problems = mutableListOf<String>()
@@ -195,8 +195,9 @@ class MainActivity : Activity() {
     private fun sendTyped() {
         val t = input.text.toString().trim()
         if (t.isEmpty()) { Speaker.say("అమ్మా, ముందు పెట్టెలో టైప్ చేయండి."); return }
-        input.setText("")
-        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(input.windowToken, 0)
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        input.clearComposingText(); input.text.clear(); imm.restartInput(input)
+        imm.hideSoftInputFromWindow(input.windowToken, 0)
         Store.addXp(2)   // a little reward for typing practice
         ask(t)
     }
