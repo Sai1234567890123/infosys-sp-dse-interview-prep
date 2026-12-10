@@ -11,7 +11,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-class Reply(val say: String, val action: String = "none", val value: String = "", val lessonDone: Boolean = false, val cont: Boolean = false)
+class Reply(val say: String, val action: String = "none", val value: String = "", val lessonDone: Boolean = false,
+            val cont: Boolean = false, val heard: String = "")
 
 /**
  * The brain. Simple commands are handled on the phone with no internet (open WhatsApp, back,
@@ -31,16 +32,16 @@ object Assistant {
     fun isDangerous(label: String): Boolean = dangerEn.containsMatchIn(label) || dangerTe.any { label.contains(it) }
 
     fun handle(ctx: Context, text: String, mode: String, screen: List<String>, app: String,
-               image: String = "", goal: String = "", step: Int = 0, cb: (Reply) -> Unit) {
+               image: String = "", goal: String = "", step: Int = 0, audio: String = "", cb: (Reply) -> Unit) {
         if (step == 0) Store.countTalk()
-        if (mode == "telugu" && image.isEmpty() && goal.isEmpty()) offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
+        if (mode == "telugu" && image.isEmpty() && goal.isEmpty() && audio.isEmpty()) offline(ctx, text)?.let { remember(text, it.say); cb(it); return }
         if (Store.serverUrl.isEmpty()) {
             cb(Reply("అమ్మా, ఈ ప్రశ్నకి ఇంటర్నెట్ సహాయం కావాలి. అబ్బాయిని సెట్టింగ్స్‌లో సర్వర్ పెట్టమని చెప్పండి.")); return
         }
         val lesson = Lessons.byId(Store.currentLesson)?.title ?: ""
         Thread {
-            val r = online(text, mode, screen, app, lesson, image, goal, step)
-            if (goal.isEmpty()) remember(text, r.say)
+            val r = online(text, mode, screen, app, lesson, image, goal, step, audio)
+            if (goal.isEmpty()) remember(text.ifEmpty { r.heard }, r.say)
             mainHandler.post { cb(r) }
         }.start()
     }
@@ -75,6 +76,13 @@ object Assistant {
             return Reply("అమ్మా, మీరు ${Lessons.all.size} పాఠాల్లో $d పూర్తి చేశారు. మీకు ${Store.xp} పాయింట్లు ఉన్నాయి." +
                 (if (next != null) " తర్వాతి పాఠం: $next." else " అన్ని పాఠాలు పూర్తయ్యాయి! చాలా బాగా చేశారు."))
         }
+        if (has(t, "ఎమర్జెన్సీ", "emergency", "కాపాడండి", "కాపాడు", "ఒంట్లో బాలేదు", "కళ్ళు తిరుగుతున్నా") && Store.family.isNotEmpty())
+            return Reply("అమ్మా, భయపడకండి. ${Store.family.first().first}కి ఇప్పుడే ఫోన్ చేస్తున్నా.", "sos", Store.family.first().first)
+        if (has(t, "చదివి వినిపించు", "చదివి చెప్పు", "ఏం రాసి ఉంది", "read this"))
+            return Reply("సరే అమ్మా, చదువుతున్నా.", "read_screen")
+        Store.family.firstOrNull { f -> t.contains(f.first.lowercase()) && has(t, "ఫోన్", "కాల్", "call") }?.let { f ->
+            return Reply("సరే అమ్మా, ${f.first} నంబర్ పెడుతున్నా. ఆకుపచ్చ బటన్ నొక్కండి.", "call_family", f.first)
+        }
         if (has(t, "ఇది ఏంటి", "ఇది ఏమిటి", "కెమెరాతో చూ", "కెమెరాలో చూ", "ఎక్స్‌పైరీ", "ఎక్స్పైరీ", "గడువు తేదీ", "expiry", "what is this"))
             return Reply("సరే అమ్మా, కెమెరా తెరుస్తున్నా. చూపించి అడగండి.", "vision")
         if (has(t, "పాఠం", "నేర్పించు", "నేర్పు", "lesson", "class")) return Reply("సరే అమ్మా, పాఠం మొదలుపెడదాం.", "lesson")
@@ -85,16 +93,17 @@ object Assistant {
     }
 
     private fun online(text: String, mode: String, screen: List<String>, app: String, lesson: String,
-                       image: String, goal: String, step: Int): Reply {
+                       image: String, goal: String, step: Int, audio: String): Reply {
         return try {
             val body = JSONObject()
                 .put("text", text).put("mode", mode).put("app", app).put("lesson", lesson)
                 .put("progress", Store.summary())
                 .put("screen", JSONArray(screen))
                 .put("history", JSONArray(history.map { JSONObject().put("role", it.first).put("text", it.second) }))
-                .put("image", image).put("goal", goal).put("step", step)
+                .put("image", image).put("goal", goal).put("step", step).put("audio", audio)
+                .put("dialect", Store.dialect).put("family", JSONArray(Store.family.map { it.first }))
             val c = URL(Store.serverUrl + "/chat").openConnection() as HttpURLConnection
-            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = if (image.isEmpty()) 30000 else 60000; c.doOutput = true
+            c.requestMethod = "POST"; c.connectTimeout = 15000; c.readTimeout = if (image.isEmpty() && audio.isEmpty()) 30000 else 60000; c.doOutput = true
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             c.setRequestProperty("X-Passcode", Store.passcode)
             c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
@@ -103,7 +112,7 @@ object Assistant {
             val o = JSONObject(c.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
             val a = o.optJSONObject("action") ?: JSONObject()
             Reply(o.optString("say", "అమ్మా, మళ్ళీ చెప్పండి."), a.optString("type", "none"), a.optString("value", ""),
-                o.optBoolean("lesson_done"), o.optBoolean("continue"))
+                o.optBoolean("lesson_done"), o.optBoolean("continue"), o.optString("heard"))
         } catch (e: Exception) {
             Reply("అమ్మా, ఇంటర్నెట్ లేదు. వైఫై లేదా మొబైల్ డేటా ఆన్ చేసి మళ్ళీ అడగండి.")
         }
@@ -126,6 +135,10 @@ object Assistant {
             "enter" -> if (svc == null) needHelper() else svc.pressEnter()
             "scroll_down" -> svc?.scroll(true) ?: needHelper()
             "scroll_up" -> svc?.scroll(false) ?: needHelper()
+            "read_screen" -> if (svc == null) needHelper() else svc.readAloud()
+            "call_family" -> if (!Family.dial(ctx, r.value)) Speaker.say("అమ్మా, ఆ పేరు నా దగ్గర లేదు. అబ్బాయిని సెట్టింగ్స్‌లో నంబర్ పెట్టమనండి.")
+            "sos" -> if (!Family.sos(ctx, r.value)) Speaker.say("అమ్మా, కుటుంబం నంబర్లు ఇంకా పెట్టలేదు. 108 కి ఫోన్ చేయండి.")
+            "reminder" -> Reminders.addFromAi(ctx, r.value) ?: Speaker.say("అమ్మా, సమయం సరిగా అర్థం కాలేదు. మళ్ళీ చెప్పండి.")
             "vision" -> ctx.startActivity(Intent(ctx, VisionActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "stop" -> Speaker.stop()
             "lesson" -> ctx.startActivity(Intent(ctx, LessonActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

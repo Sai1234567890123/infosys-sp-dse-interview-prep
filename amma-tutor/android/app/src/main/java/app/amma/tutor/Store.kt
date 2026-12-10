@@ -27,6 +27,28 @@ object Store {
     val streak: Int get() = if (lastDay() == today() || lastDay() == yesterday()) sp.getInt("streak", 0) else 0
     val talks: Int get() = sp.getInt("talks", 0)
 
+    /** "phone" = phone's own free Telugu voice; "cloud" = Gemini natural voice with her dialect. */
+    var voiceMode: String
+        get() = sp.getString("voice", "phone") ?: "phone"
+        set(v) = sp.edit().putString("voice", v).apply()
+    var dialect: String
+        get() = sp.getString("dialect", "standard") ?: "standard"
+        set(v) = sp.edit().putString("dialect", v).apply()
+    var voiceName: String
+        get() = sp.getString("vname", "female") ?: "female"
+        set(v) = sp.edit().putString("vname", v).apply()
+
+    /** Family she can call by voice: name to phone number. The first one is used for SOS. */
+    var family: List<Pair<String, String>>
+        get() = (sp.getString("family", "") ?: "").lines().mapNotNull {
+            val p = it.split("|"); if (p.size == 2 && p[0].isNotBlank() && p[1].isNotBlank()) p[0].trim() to p[1].trim() else null
+        }
+        set(v) = sp.edit().putString("family", v.joinToString("\n") { "${it.first}|${it.second}" }).apply()
+
+    var remindersJson: String
+        get() = sp.getString("reminders", "[]") ?: "[]"
+        set(v) = sp.edit().putString("reminders", v).apply()
+
     var currentLesson: String
         get() = sp.getString("cur", "") ?: ""
         set(v) = sp.edit().putString("cur", v).apply()

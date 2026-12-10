@@ -77,7 +77,54 @@ class SettingsActivity : Activity() {
         })
         root.addView(result)
 
-        root.addView(label("5. Progress", 20f, C.ink, bold = true))
+        root.addView(label("5. Voice: phone or Gemini natural Telugu", 20f, C.ink, bold = true))
+        root.addView(label("Phone voice: free, works offline. Gemini voice: natural Telugu in her dialect, and Gemini hears " +
+            "her directly (any dialect, Telugu-English mix). About ₹1 a minute of speech; lesson lines are cached.", 16f, C.grey))
+        val modeBtn = bigButton("", C.purple, 18f) {}
+        fun showMode() { modeBtn.text = if (Store.voiceMode == "cloud") "Voice: Gemini natural ✅ (tap for phone voice)" else "Voice: phone (free) ✅ (tap for Gemini)" }
+        modeBtn.setOnClickListener { Store.voiceMode = if (Store.voiceMode == "cloud") "phone" else "cloud"; showMode() }
+        showMode(); root.addView(modeBtn)
+        val dialects = linkedMapOf("standard" to "సాధారణ తెలుగు", "telangana" to "తెలంగాణ", "coastal" to "కోస్తా / గోదావరి",
+            "rayalaseema" to "రాయలసీమ", "uttarandhra" to "ఉత్తరాంధ్ర")
+        val dialectBtn = bigButton("", C.purple, 18f) {}
+        fun showDialect() { dialectBtn.text = "Dialect: ${dialects[Store.dialect] ?: Store.dialect} (tap to change)" }
+        dialectBtn.setOnClickListener {
+            val keys = dialects.keys.toList(); Store.dialect = keys[(keys.indexOf(Store.dialect) + 1) % keys.size]; showDialect()
+        }
+        showDialect(); root.addView(dialectBtn)
+        val voices = linkedMapOf("female" to "Female (Kore)", "female2" to "Female 2 (Aoede)", "male" to "Male (Charon)", "male2" to "Male 2 (Puck)")
+        val voiceBtn = bigButton("", C.purple, 18f) {}
+        fun showVoice() { voiceBtn.text = "Gemini voice: ${voices[Store.voiceName]} (tap to change)" }
+        voiceBtn.setOnClickListener {
+            val keys = voices.keys.toList(); Store.voiceName = keys[(keys.indexOf(Store.voiceName) + 1) % keys.size]; showVoice()
+        }
+        showVoice(); root.addView(voiceBtn)
+        root.addView(bigButton("Hear it", C.blue, 18f) {
+            Speaker.stop(); Speaker.say("నమస్కారం అమ్మా. ఈ రోజు మనం వాట్సాప్‌లో మెసేజ్ ఎలా పంపాలో నేర్చుకుందాం.")
+        })
+
+        root.addView(label("6. Family numbers (for 'అబ్బాయికి ఫోన్ చెయ్యి' and SOS)", 20f, C.ink, bold = true))
+        root.addView(label("First one is the SOS number: hold the floating అమ్మ button for 2 seconds, or she says 'ఎమర్జెన్సీ', and it calls them straight away.", 16f, C.grey))
+        val fam = Store.family
+        val rows = (0 until 3).map { i ->
+            val name = EditText(this).apply { hint = "Name she uses, e.g. అబ్బాయి"; setText(fam.getOrNull(i)?.first ?: ""); textSize = 16f }
+            val num = EditText(this).apply { hint = "Phone number"; inputType = InputType.TYPE_CLASS_PHONE; setText(fam.getOrNull(i)?.second ?: ""); textSize = 16f }
+            root.addView(name); root.addView(num); name to num
+        }
+        root.addView(bigButton("Save family numbers", C.green, 18f) {
+            Store.family = rows.map { it.first.text.toString() to it.second.text.toString().filter { c -> c.isDigit() || c == '+' } }
+                .filter { it.first.isNotBlank() && it.second.length >= 6 }
+            if (Store.family.isNotEmpty()) requestPermissions(arrayOf(android.Manifest.permission.CALL_PHONE), 3)
+            Speaker.say("సరే, నంబర్లు పెట్టాను.")
+        })
+
+        root.addView(label("7. Reminders she set by voice", 20f, C.ink, bold = true))
+        val rem = Reminders.all()
+        root.addView(card(if (rem.isEmpty()) "None yet. She can say: 'రాత్రి 8 కి BP మాత్ర గుర్తు చెయ్యి'."
+            else rem.joinToString("\n") { "%02d:%02d  %s%s".format(it.hour, it.minute, it.text, if (it.daily) "  (daily)" else "") }, size = 15f))
+        root.addView(bigButton("Delete all reminders", C.red, 16f) { Reminders.clear(this); recreate() })
+
+        root.addView(label("8. Progress", 20f, C.ink, bold = true))
         root.addView(card(Store.report(), size = 15f))
         root.addView(bigButton("Share progress on WhatsApp", C.green, 18f) {
             val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Store.report())
@@ -88,7 +135,7 @@ class SettingsActivity : Activity() {
                 .setPositiveButton("Erase") { _, _ -> Store.reset(); recreate() }
                 .setNegativeButton("Cancel", null).show()
         })
-        root.addView(label("6. Last task steps (send a screenshot of this if a task goes wrong)", 20f, C.ink, bold = true))
+        root.addView(label("9. Last task steps (send a screenshot of this if a task goes wrong)", 20f, C.ink, bold = true))
         root.addView(card(Store.taskLog.ifEmpty { "No tasks yet." }, size = 13f))
         root.addView(label("Privacy: the helper reads the screen only when Amma presses the button. In WhatsApp/SMS it sends only button names, never messages. It never works in payment/bank apps.", 14f, C.grey))
         scrollPage(root)

@@ -105,23 +105,49 @@ class AmmaAccessibilityService : AccessibilityService() {
                     if (moved) { p.x = startX + dx.toInt(); p.y = startY + dy.toInt(); try { wm.updateViewLayout(b, p) } catch (_: Exception) {} }
                     true
                 }
-                MotionEvent.ACTION_UP -> { if (!moved) talk(); true }
+                MotionEvent.ACTION_UP -> {
+                    val held = ev.eventTime - ev.downTime
+                    if (!moved && held > 1500) sosHold() else if (!moved) talk()
+                    true
+                }
                 else -> false
             }
         }
         try { wm.addView(b, p); bubble = b; bubbleParams = p } catch (_: Exception) {}
     }
 
+    /** Hold the floating button 1.5 s = SOS: call the first family number at once. */
+    private fun sosHold() {
+        if (Store.family.isEmpty()) { Speaker.sayLocal("అమ్మా, కుటుంబం నంబర్లు ఇంకా పెట్టలేదు. 108 కి ఫోన్ చేయండి."); return }
+        Speaker.sayLocal("అమ్మా, భయపడకండి. ${Store.family.first().first}కి ఫోన్ చేస్తున్నా.")
+        Family.sos(this)
+    }
+
     private fun setBubble(text: String, color: Int) { bubble?.text = text; bubble?.background = round(color) }
 
     /** Tap on the floating button: listen in Telugu, then answer and act. */
     @Volatile private var taskOn = false
+    private val cloudEar = CloudEar()
 
     fun talk() {
         if (taskOn) { taskOn = false; Speaker.stop(); Speaker.say("సరే అమ్మా, ఆపేశాను."); setBubble("అమ్మ\n🎤", orange); return }
         if (ear.busy) { ear.cancel(); setBubble("అమ్మ\n🎤", orange); return }
+        if (cloudEar.busy) { cloudEar.cancel(); setBubble("అమ్మ\n🎤", orange); return }
         if (Apps.isMoney(currentPkg)) { Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను సహాయం చేయను. అబ్బాయిని అడగండి."); return }
         setBubble("వింటు\nన్నా", green)
+        if (CloudVoice.on) {
+            // Gemini hears her voice directly: understands every dialect and Telugu-English mix
+            cloudEar.record(onState = { s -> if (s == "thinking") setBubble("ఆలో\nచిస్తు", orange) }) { wav ->
+                setBubble("అమ్మ\n🎤", orange)
+                if (wav == null) { Speaker.say(earError(android.speech.SpeechRecognizer.ERROR_NO_MATCH)); return@record }
+                val (app, screen) = readScreen()
+                Assistant.handle(this, "", "telugu", screen, app, audio = wav) { r ->
+                    Speaker.say(r.say)
+                    if (r.cont) runTask(r.heard.ifBlank { r.say }, r) else Assistant.perform(this, r)
+                }
+            }
+            return
+        }
         ear.listen("te-IN", onState = { s -> if (s == "thinking") setBubble("ఆలో\nచిస్తు", orange) }) { text, code ->
             setBubble("అమ్మ\n🎤", orange)
             if (text.isNullOrBlank()) { Speaker.say(earError(code)); return@listen }
@@ -143,11 +169,13 @@ class AmmaAccessibilityService : AccessibilityService() {
         taskOn = true
         setBubble("ఆపు\n✋", green)
         Store.logTask("— task: $goal")
+        var lastScreen: List<String> = emptyList()
+        var same = 0
         fun step(n: Int, r: Reply, retried: Boolean = false) {
             if (!taskOn) return
             Store.logTask("$n. ${r.action} '${r.value}' cont=${r.cont} | ${r.say}")
             Assistant.perform(this, r)
-            if (!r.cont || n >= 8) { taskOn = false; setBubble("అమ్మ\n🎤", orange); return }
+            if (!r.cont || n >= 25) { taskOn = false; setBubble("అమ్మ\n🎤", orange); return }
             // apps on a slow phone need time to open; other steps need less
             val wait = if (r.action == "open_app") 4500L else 2500L
             mainHandler.postDelayed({
@@ -159,6 +187,15 @@ class AmmaAccessibilityService : AccessibilityService() {
                     return@postDelayed
                 }
                 Store.logTask("   screen[$app]: " + screen.take(12).joinToString(" · "))
+                // stuck check: same screen 3 times in a row means the AI is going round in circles
+                same = if (screen == lastScreen) same + 1 else 0
+                lastScreen = screen
+                if (same >= 2) {
+                    taskOn = false; setBubble("అమ్మ\n🎤", orange)
+                    Store.logTask("   stopped: screen not changing")
+                    Speaker.say("అమ్మా, ఇక్కడ ముందుకు వెళ్లలేకపోతున్నా. స్క్రీన్ చూసి, మళ్ళీ అడగండి.")
+                    return@postDelayed
+                }
                 if (Apps.isMoney(currentPkg)) { taskOn = false; setBubble("అమ్మ\n🎤", orange); Speaker.say("అమ్మా, డబ్బుల యాప్‌లో నేను చేయను."); return@postDelayed }
                 Assistant.handle(this, goal, "telugu", screen, app, goal = goal, step = n + 1) { next ->
                     if (!taskOn) return@handle
@@ -168,6 +205,20 @@ class AmmaAccessibilityService : AccessibilityService() {
             }, wait)
         }
         step(1, first)
+    }
+
+    /** Read the visible text aloud with the phone's own voice. Nothing is sent anywhere. */
+    fun readAloud() {
+        val root = rootInActiveWindow ?: return
+        val lines = LinkedHashSet<String>()
+        walk(root, 0) { n ->
+            if (!n.isVisibleToUser || n.isPassword) return@walk
+            val t = n.text?.toString()?.trim().orEmpty()
+            if (t.length > 1 && lines.size < 40) lines.add(t)
+        }
+        if (lines.isEmpty()) { Speaker.sayLocal("అమ్మా, ఇక్కడ చదవడానికి ఏమీ లేదు."); return }
+        Speaker.stop()
+        lines.forEach { Speaker.sayLocal(it, if (it.count { c -> c in 'a'..'z' || c in 'A'..'Z' } > it.length / 2) "en" else "te") }
     }
 
     /** Type text into the box on screen (she asked the helper to write a message). */
